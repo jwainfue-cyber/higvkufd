@@ -82,8 +82,8 @@ data class WebViewCallbacks(
     val onHumanOrErrorDetected: (reason: String) -> Unit = {},
     val onSignupCompletedCandidate: (browserId: String) -> Unit = {},
     val onRequestXOtpFromTelegram: (isExtra2fa: Boolean) -> Unit = {},
-    val onXCompletedAndSendToTelegram: () -> Unit = {},
-    val onXHumanOrErrorDetected: (reason: String) -> Unit = {}
+    val onXCompletedAndSendToTelegram: (browserId: String, cycleId: Long) -> Unit = { _, _ -> },
+    val onXHumanOrErrorDetected: (browserId: String, cycleId: Long, reason: String) -> Unit = { _, _, _ -> }
 )
 
 data class BrowserIdentitySnapshot(
@@ -163,6 +163,14 @@ class WebViewStore(private val appContext: Context) {
 
     fun isMultiProfileSupported(): Boolean =
         WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    private fun isActiveXTarget(browserId: String, cycleId: Long = -1L): Boolean {
+        val snap = TelegramAutomationBus.snapshot()
+        if (!snap.xAutoEnabled || !xAutoEnabled) return false
+        if (snap.activeXBrowserId.isNotBlank() && snap.activeXBrowserId != browserId) return false
+        if (cycleId > 0L && cycleId != snap.xCycleId) return false
+        return true
+    }
 
     fun setLocalMitmAllowedForBrowser(browserId: String, allowed: Boolean) {
         if (browserId.isNotBlank()) {
@@ -291,7 +299,7 @@ class WebViewStore(private val appContext: Context) {
                 }
                 existing.webView.evaluateJavascript(script, null)
             }
-            if (xAutoEnabled && XAutoSignupHelper.isXUrl(existing.webView.url)) {
+            if (isActiveXTarget(browserId) && !existing.xBrowserCompleted && XAutoSignupHelper.isXUrl(existing.webView.url)) {
                 existing.webView.evaluateJavascript(XAutoSignupHelper.buildInstallScript(true), null)
             }
             focusWebView(k)
@@ -458,13 +466,25 @@ class WebViewStore(private val appContext: Context) {
 
         @JavascriptInterface
         fun getXStateJson(): String {
-            return TelegramAutomationBus.snapshot().toJsonString()
+            val snap = TelegramAutomationBus.snapshot()
+            if (snap.activeXBrowserId.isNotBlank() && snap.activeXBrowserId != holder.browserId) {
+                return "{\"xAutoEnabled\":false,\"xPhase\":\"IDLE\",\"xCycleId\":0,\"x2faKey\":\"\",\"xCookies\":\"\"}"
+            }
+            return snap.toJsonString()
+        }
+
+        private fun isBridgeCycleActive(cycleId: Long): Boolean {
+            val snap = TelegramAutomationBus.snapshot()
+            if (!snap.xAutoEnabled || holder.xBrowserCompleted) return false
+            if (snap.activeXBrowserId.isNotBlank() && snap.activeXBrowserId != holder.browserId) return false
+            if (cycleId > 0L && cycleId != snap.xCycleId) return false
+            return true
         }
 
         @JavascriptInterface
         fun requestXSignupOtp(): Boolean {
             val st = TelegramAutomationBus.snapshot()
-            if (!st.xAutoEnabled) return false
+            if (!st.xAutoEnabled || !isBridgeCycleActive(st.xCycleId)) return false
             val started = TelegramAutomationBus.requestXSignupOtp(appContext)
             if (started) {
                 holder.webView.post {
@@ -476,14 +496,15 @@ class WebViewStore(private val appContext: Context) {
 
         @JavascriptInterface
         fun markXSignupOtpFilled(otp: String) {
-            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+            val st = TelegramAutomationBus.snapshot()
+            if (!st.xAutoEnabled || !isBridgeCycleActive(st.xCycleId)) return
             TelegramAutomationBus.markXSignupOtpFilled(appContext, otp)
         }
 
         @JavascriptInterface
         fun requestX2faOtp(forceRetry: Boolean): Boolean {
             val st = TelegramAutomationBus.snapshot()
-            if (!st.xAutoEnabled) return false
+            if (!st.xAutoEnabled || !isBridgeCycleActive(st.xCycleId)) return false
             val started = TelegramAutomationBus.requestX2faOtp(appContext, forceRetry)
             if (started) {
                 holder.webView.post {
@@ -495,13 +516,14 @@ class WebViewStore(private val appContext: Context) {
 
         @JavascriptInterface
         fun markX2faOtpFilled(otp: String) {
-            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+            val st = TelegramAutomationBus.snapshot()
+            if (!st.xAutoEnabled || !isBridgeCycleActive(st.xCycleId)) return
             TelegramAutomationBus.markX2faOtpFilled(appContext, otp)
         }
 
         @JavascriptInterface
-        fun decodeXQrAndGenerateTotp(qrPayload: String): Boolean {
-            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return false
+        fun decodeXQrAndGenerateTotp(qrPayload: String, cycleId: Long): Boolean {
+            if (!isBridgeCycleActive(cycleId)) return false
             val decodedUri = when {
                 qrPayload.startsWith("data:image", ignoreCase = true) -> {
                     QrCodeDecoder.decodeFromDataUrl(qrPayload)
@@ -523,31 +545,46 @@ class WebViewStore(private val appContext: Context) {
 
             val rawSecret = TotpGenerator.extractSecretFromOtpAuthUri(decodedUri)
                 .ifBlank { TotpGenerator.normalizeSecret(decodedUri) }
-            if (rawSecret.length < 8) return false
+            if (rawSecret.length < 16) return false
 
             val formatted = TotpGenerator.formatForMasterMine(rawSecret)
             val totp = TotpGenerator.generateTotp(rawSecret)
             if (totp.length != 6) return false
 
-            TelegramAutomationBus.saveX2faKeyAndTotp(appContext, formatted, totp)
-            return true
+            val updated = TelegramAutomationBus.saveX2faKeyAndTotp(
+                context = appContext,
+                formattedKey = formatted,
+                totpCode = totp,
+                cycleId = cycleId,
+                browserId = holder.browserId
+            )
+            return updated.x2faKey.isNotBlank() && updated.xCycleId == cycleId
         }
 
         @JavascriptInterface
-        fun saveManualX2faKeyAndGenerateTotp(rawKey: String): Boolean {
-            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return false
+        fun saveManualX2faKeyAndGenerateTotp(rawKey: String, cycleId: Long): Boolean {
+            if (!isBridgeCycleActive(cycleId)) return false
             val cleanSecret = TotpGenerator.extractSecretFromOtpAuthUri(rawKey)
-                .ifBlank { TotpGenerator.normalizeSecret(rawKey) }
+                .ifBlank {
+                    if (rawKey.any { it.isLowerCase() }) "" else TotpGenerator.normalizeSecret(rawKey)
+                }
             if (cleanSecret.length < 16) return false
             val formatted = TotpGenerator.formatForMasterMine(cleanSecret)
             val totp = TotpGenerator.generateTotp(cleanSecret)
             if (totp.length != 6) return false
-            TelegramAutomationBus.saveX2faKeyAndTotp(appContext, formatted, totp)
-            return true
+            val updated = TelegramAutomationBus.saveX2faKeyAndTotp(
+                context = appContext,
+                formattedKey = formatted,
+                totpCode = totp,
+                cycleId = cycleId,
+                browserId = holder.browserId
+            )
+            return updated.x2faKey.isNotBlank() && updated.xCycleId == cycleId
         }
 
         @JavascriptInterface
-        fun getFreshXTotpCode(): String {
+        fun getFreshXTotpCode(cycleId: Long): String {
+            if (!isBridgeCycleActive(cycleId)) return ""
             val key = TelegramAutomationBus.snapshot().x2faKey
             if (key.isBlank()) return ""
             return TotpGenerator.generateTotp(key)
@@ -555,6 +592,7 @@ class WebViewStore(private val appContext: Context) {
 
         @JavascriptInterface
         fun markXPrivacyClicked(cycleId: Long) {
+            if (!isBridgeCycleActive(cycleId)) return
             holder.xPrivacyClickedCycleId = cycleId
         }
 
@@ -564,19 +602,19 @@ class WebViewStore(private val appContext: Context) {
         }
 
         @JavascriptInterface
-        fun onXHumanVerificationOrError(reason: String) {
-            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+        fun onXHumanVerificationOrError(reason: String, cycleId: Long) {
+            if (!isBridgeCycleActive(cycleId)) return
             holder.webView.post {
-                holder.latestCallbacks?.onXHumanOrErrorDetected?.invoke(reason)
+                holder.latestCallbacks?.onXHumanOrErrorDetected?.invoke(holder.browserId, cycleId, reason)
             }
         }
 
         @JavascriptInterface
-        fun onX2faDoneAndCaptureCookies() {
-            if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+        fun onX2faDoneAndCaptureCookies(cycleId: Long) {
+            if (!isBridgeCycleActive(cycleId)) return
             holder.xBrowserCompleted = true
             holder.webView.post {
-                holder.latestCallbacks?.onXCompletedAndSendToTelegram?.invoke()
+                holder.latestCallbacks?.onXCompletedAndSendToTelegram?.invoke(holder.browserId, cycleId)
             }
         }
         private fun captureWebViewRectBitmap(webView: WebView, rectSpec: String): Bitmap? {
@@ -1111,7 +1149,7 @@ class WebViewStore(private val appContext: Context) {
 
     fun triggerXAutoStep(browserId: String, tabId: String) {
         val holder = holders[key(browserId, tabId)] ?: return
-        if (!xAutoEnabled || holder.xBrowserCompleted) return
+        if (!isActiveXTarget(browserId) || holder.xBrowserCompleted) return
         holder.webView.post {
             holder.webView.evaluateJavascript(
                 "if (typeof window.__blastXRunAutoStep === 'function') { window.__blastXRunAutoStep(); }",
@@ -1186,7 +1224,7 @@ class WebViewStore(private val appContext: Context) {
                         null
                     )
                 }
-                if (view != null && xAutoEnabled && holder?.xBrowserCompleted != true && XAutoSignupHelper.isXUrl(safeUrl)) {
+                if (view != null && isActiveXTarget(browserId) && holder?.xBrowserCompleted != true && XAutoSignupHelper.isXUrl(safeUrl)) {
                     view.evaluateJavascript(XAutoSignupHelper.buildInstallScript(true), null)
                 }
                 callbacks.onPageFinished(
@@ -1212,7 +1250,7 @@ class WebViewStore(private val appContext: Context) {
                         null
                     )
                 }
-                if (view != null && xAutoEnabled && holder?.xBrowserCompleted != true && XAutoSignupHelper.isXUrl(safeUrl)) {
+                if (view != null && isActiveXTarget(browserId) && holder?.xBrowserCompleted != true && XAutoSignupHelper.isXUrl(safeUrl)) {
                     view.evaluateJavascript(XAutoSignupHelper.buildInstallScript(true), null)
                 }
                 callbacks.onUrlChanged(

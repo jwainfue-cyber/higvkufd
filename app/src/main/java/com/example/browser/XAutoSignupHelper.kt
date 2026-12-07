@@ -164,6 +164,27 @@ object XAutoSignupHelper {
                   return 0;
                 }
 
+                function markTotpSubmitted(cid) {
+                  totpSubmittedAt = Date.now();
+                  try {
+                    if (cid > 0) sessionStorage.setItem('__blastXTotpSub_' + cid, String(totpSubmittedAt));
+                  } catch (_) {}
+                }
+
+                function getTotpSubmittedAt(cid) {
+                  if (totpSubmittedAt > 0) return totpSubmittedAt;
+                  try {
+                    if (cid > 0) {
+                      const v = parseInt(sessionStorage.getItem('__blastXTotpSub_' + cid) || '0', 10);
+                      if (v > 0) {
+                        totpSubmittedAt = v;
+                        return v;
+                      }
+                    }
+                  } catch (_) {}
+                  return 0;
+                }
+
                 function readState() {
                   try {
                     if (window.BlastAutoBridge && typeof window.BlastAutoBridge.getXStateJson === 'function') {
@@ -453,7 +474,7 @@ object XAutoSignupHelper {
                   return payloads;
                 }
 
-                function tryCaptureDirect2faKey(bodyText) {
+                function tryCaptureDirect2faKey(bodyText, cid) {
                   if (!window.BlastAutoBridge || typeof window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp !== 'function') {
                     return false;
                   }
@@ -467,7 +488,7 @@ object XAutoSignupHelper {
                     const els = document.querySelectorAll(sel);
                     for (const el of els) {
                       const raw = el.getAttribute('href') || el.getAttribute('data-clipboard-text') || el.value || el.innerText || '';
-                      if (raw.toLowerCase().includes('otpauth://') && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(raw)) {
+                      if (raw.toLowerCase().includes('otpauth://') && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(raw, cid)) {
                         return true;
                       }
                     }
@@ -479,27 +500,27 @@ object XAutoSignupHelper {
                     if (el.children && el.children.length > 1) continue;
                     const txt = (el.getAttribute('data-clipboard-text') || el.value || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
                     if (!txt || txt.length > 96) continue;
-                    const grouped = txt.match(/\b([A-Z2-7]{4}(?:[\s-]+[A-Z2-7]{4}){3,7})\b/i);
-                    if (grouped && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(grouped[1])) {
+                    const grouped = txt.match(/\b([A-Z2-7]{4}(?:[\s-]+[A-Z2-7]{4}){3,7})\b/);
+                    if (grouped && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(grouped[1], cid)) {
                       return true;
                     }
-                    const single = txt.match(/\b([A-Z2-7]{16,32})\b/i);
+                    const single = txt.match(/\b([A-Z2-7]{16,32})\b/);
                     if (single) {
                       const cand = single[1];
                       const hasDigitOrUpper = /[2-7]/.test(cand) || (cand === cand.toUpperCase() && /[A-Z]/.test(cand));
                       const inCodeTag = el.tagName === 'CODE' || el.tagName === 'PRE' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || !!el.getAttribute('data-clipboard-text');
-                      if ((hasDigitOrUpper || inCodeTag) && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(cand)) {
+                      if ((hasDigitOrUpper || inCodeTag) && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(cand, cid)) {
                         return true;
                       }
                     }
                   }
 
-                  const groupedBody = bodyText.match(/\b([A-Z2-7]{4}(?:[\s-]+[A-Z2-7]{4}){3,7})\b/i);
-                  if (groupedBody && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(groupedBody[1])) {
+                  const groupedBody = bodyText.match(/\b([A-Z2-7]{4}(?:[\s-]+[A-Z2-7]{4}){3,7})\b/);
+                  if (groupedBody && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(groupedBody[1], cid)) {
                     return true;
                   }
                   const singleUpperBody = bodyText.match(/\b([A-Z2-7]{16,32})\b/);
-                  if (singleUpperBody && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(singleUpperBody[1])) {
+                  if (singleUpperBody && window.BlastAutoBridge.saveManualX2faKeyAndGenerateTotp(singleUpperBody[1], cid)) {
                     return true;
                   }
                   return false;
@@ -598,7 +619,7 @@ object XAutoSignupHelper {
                       if (!humanReported) {
                         humanReported = true;
                         if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
-                          window.BlastAutoBridge.onXHumanVerificationOrError("Confirm you're a human verification");
+                          window.BlastAutoBridge.onXHumanVerificationOrError("Confirm you're a human verification", cid);
                         }
                       }
                       return;
@@ -619,7 +640,7 @@ object XAutoSignupHelper {
                             setTimeout(() => {
                               try {
                                 if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onX2faDoneAndCaptureCookies === 'function') {
-                                  window.BlastAutoBridge.onX2faDoneAndCaptureCookies();
+                                  window.BlastAutoBridge.onX2faDoneAndCaptureCookies(cid);
                                 }
                               } catch (_) {}
                             }, 900);
@@ -679,10 +700,10 @@ object XAutoSignupHelper {
                           const curVal = (totpInput.value || '').trim();
                           if ((!/^[0-9]{6}$/.test(curVal) || now - totpSubmittedAt > 30000) && now - totpSubmittedAt > 2500) {
                             const freshTotp = (window.BlastAutoBridge && typeof window.BlastAutoBridge.getFreshXTotpCode === 'function')
-                              ? window.BlastAutoBridge.getFreshXTotpCode()
+                              ? window.BlastAutoBridge.getFreshXTotpCode(cid)
                               : '';
                             if (/^[0-9]{6}$/.test(freshTotp)) {
-                              totpSubmittedAt = now;
+                              markTotpSubmitted(cid);
                               setReactValue(totpInput, freshTotp);
                               setTimeout(() => {
                                 const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$|^continue$/i);
@@ -693,7 +714,7 @@ object XAutoSignupHelper {
                           }
                           const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$|^continue$/i);
                           if (confirmBtn && /^[0-9]{6}$/.test(curVal) && now - totpSubmittedAt > 1200) {
-                            totpSubmittedAt = now;
+                            markTotpSubmitted(cid);
                             dispatchFullTap(confirmBtn);
                           }
                         }
@@ -725,14 +746,14 @@ object XAutoSignupHelper {
                         }
                         if (now - qrCaptureAttemptAt > 900) {
                           qrCaptureAttemptAt = now;
-                          if (tryCaptureDirect2faKey(bodyText)) {
+                          if (tryCaptureDirect2faKey(bodyText, cid)) {
                             setTimeout(() => { window.__blastXRunAutoStep(); }, 300);
                             return;
                           }
                           const qrPayloads = extractQrPayloadsFromDom();
                           if (qrPayloads.length > 0 && window.BlastAutoBridge && typeof window.BlastAutoBridge.decodeXQrAndGenerateTotp === 'function') {
                             for (const qrPayload of qrPayloads) {
-                              if (window.BlastAutoBridge.decodeXQrAndGenerateTotp(qrPayload)) {
+                              if (window.BlastAutoBridge.decodeXQrAndGenerateTotp(qrPayload, cid)) {
                                 setTimeout(() => { window.__blastXRunAutoStep(); }, 300);
                                 return;
                               }
@@ -755,10 +776,10 @@ object XAutoSignupHelper {
                           const curVal = (codeInput.value || '').trim();
                           if ((!/^[0-9]{6}$/.test(curVal) || now - totpSubmittedAt > 30000) && now - totpSubmittedAt > 2500) {
                             const freshTotp = (window.BlastAutoBridge && typeof window.BlastAutoBridge.getFreshXTotpCode === 'function')
-                              ? window.BlastAutoBridge.getFreshXTotpCode()
+                              ? window.BlastAutoBridge.getFreshXTotpCode(cid)
                               : '';
                             if (/^[0-9]{6}$/.test(freshTotp)) {
-                              totpSubmittedAt = now;
+                              markTotpSubmitted(cid);
                               setReactValue(codeInput, freshTotp);
                               setTimeout(() => {
                                 const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$|^continue$/i);
@@ -769,7 +790,7 @@ object XAutoSignupHelper {
                           }
                           const confirmBtn = findClickableByRegex(/^confirm$|^next$|^verify$|^continue$/i);
                           if (confirmBtn && /^[0-9]{6}$/.test(curVal) && now - totpSubmittedAt > 1200) {
-                            totpSubmittedAt = now;
+                            markTotpSubmitted(cid);
                             dispatchFullTap(confirmBtn);
                           }
                           return;
@@ -874,12 +895,12 @@ object XAutoSignupHelper {
                           });
                         if (checkbox) {
                           const isChecked = checkbox.checked === true || checkbox.getAttribute('aria-checked') === 'true';
-                          if (isChecked && st.x2faKey && !completedReported) {
+                          if (isChecked && st.x2faKey && getTotpSubmittedAt(cid) > 0 && !completedReported) {
                             completedReported = true;
                             window.__blastXBrowserDone = true;
                             try { sessionStorage.setItem('__blastXBrowserDoneCycle', String(cid)); } catch (_) {}
                             if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onX2faDoneAndCaptureCookies === 'function') {
-                              window.BlastAutoBridge.onX2faDoneAndCaptureCookies();
+                              window.BlastAutoBridge.onX2faDoneAndCaptureCookies(cid);
                             }
                             return;
                           }
@@ -1084,29 +1105,29 @@ object XAutoSignupHelper {
                         (lowText.includes('please try again') || lowText.includes('try again'));
 
                       if (hasOnboardSomethingWentWrong) {
-                        if (elapsedAfterCont < 3500) {
+                        if (elapsedAfterCont < 1200) {
                           return;
                         }
                         if (!humanReported) {
                           humanReported = true;
                           if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
-                            window.BlastAutoBridge.onXHumanVerificationOrError('X onboarding error: Something went wrong');
+                            window.BlastAutoBridge.onXHumanVerificationOrError('X onboarding error: Something went wrong', cid);
                           }
                         }
                         return;
                       }
 
-                      if (isLoadingSpinner && elapsedAfterCont < 14000) {
+                      if (isLoadingSpinner && elapsedAfterCont < 5000) {
                         return;
                       }
-                      if (elapsedAfterCont < 8500) {
+                      if (elapsedAfterCont < 3200) {
                         return;
                       }
 
                       if (!humanReported) {
                         humanReported = true;
                         if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
-                          window.BlastAutoBridge.onXHumanVerificationOrError('No new page after X email Continue');
+                          window.BlastAutoBridge.onXHumanVerificationOrError('No new page after X email Continue', cid);
                         }
                       }
                       return;
@@ -1122,13 +1143,13 @@ object XAutoSignupHelper {
                       loginVerificationNavAt === 0) {
                       const elapsedAfterCont = now - emailContinueClickedAt;
                       const isLoadingSpinner = [...document.querySelectorAll('[role="progressbar"], [aria-busy="true"]')].some(isVisible);
-                      if (elapsedAfterCont < (isLoadingSpinner ? 14000 : 9500)) {
+                      if (elapsedAfterCont < (isLoadingSpinner ? 5000 : 3500)) {
                         return;
                       }
                       if (!humanReported) {
                         humanReported = true;
                         if (window.BlastAutoBridge && typeof window.BlastAutoBridge.onXHumanVerificationOrError === 'function') {
-                          window.BlastAutoBridge.onXHumanVerificationOrError('No new page after X email Continue');
+                          window.BlastAutoBridge.onXHumanVerificationOrError('No new page after X email Continue', cid);
                         }
                       }
                       return;

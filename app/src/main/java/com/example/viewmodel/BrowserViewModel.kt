@@ -185,7 +185,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var lastHandledXSignupOtpKey = ""
     private var lastHandledX2faOtpKey = ""
     private var lastResetXCycleId = -1L
-    private var lastSavedX2faCycleKey = ""
     private val routingMutex = Mutex()
     private val geoSyncJobs = ConcurrentHashMap<String, Job>()
     private val routingJobsByBrowser = ConcurrentHashMap<String, Job>()
@@ -214,7 +213,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         XAutomationPhase.X_SIGNUP -> {
                             if (st.xEmail.isNotBlank() && st.xCycleId > 0L && st.xCycleId != lastPreparedXCycleId) {
                                 lastPreparedXCycleId = st.xCycleId
-                                openNewMobileBrowserForX("https://x.com/login")
+                                openNewMobileBrowserForX("https://x.com/login", st.xCycleId)
                             }
                         }
                         XAutomationPhase.X_SIGNUP_OTP_READY -> {
@@ -232,28 +231,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             }
                         }
                         else -> Unit
-                    }
-                    if (st.x2faKey.isNotBlank() && (st.xUsername.isNotBlank() || st.xEmail.isNotBlank())) {
-                        val twoFaSaveKey = "${st.xCycleId}:${st.x2faKey}"
-                        if (twoFaSaveKey != lastSavedX2faCycleKey) {
-                            lastSavedX2faCycleKey = twoFaSaveKey
-                            val formatted2fa = TotpGenerator.formatForMasterMine(st.x2faKey).ifBlank { st.x2faKey }
-                            val bId = currentBrowser()?.id.orEmpty()
-                            viewModelScope.launch(Dispatchers.IO) {
-                                val existingCookies = st.xCookies.ifBlank {
-                                    if (bId.isNotBlank()) webViewStore.readXCookies(bId) else ""
-                                }
-                                if (existingCookies.contains("auth_token=") || st.xCookies.isNotBlank()) {
-                                    repository.upsertXAccount(
-                                        username = st.xUsername,
-                                        email = st.xEmail,
-                                        password = st.xPassword,
-                                        twoFaKey = formatted2fa,
-                                        cookies = existingCookies
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -1212,7 +1189,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             repository.updateTabUrlAndTitle(tabId, safeUrl, currentTab?.title ?: fallbackTitle)
 
             val xSnap = TelegramAutomationBus.snapshot()
+            val isActiveXPhase = xSnap.xPhase == XAutomationPhase.X_SIGNUP ||
+                xSnap.xPhase == XAutomationPhase.NEED_X_SIGNUP_OTP ||
+                xSnap.xPhase == XAutomationPhase.X_SIGNUP_OTP_READY ||
+                xSnap.xPhase == XAutomationPhase.X_TWO_FACTOR_ENROLL ||
+                xSnap.xPhase == XAutomationPhase.NEED_X_2FA_OTP ||
+                xSnap.xPhase == XAutomationPhase.X_2FA_OTP_READY
+            val isBoundBrowser = xSnap.activeXBrowserId.isBlank() || xSnap.activeXBrowserId == browserId
             if (xSnap.xAutoEnabled &&
+                isActiveXPhase &&
+                isBoundBrowser &&
                 com.example.browser.XAutoSignupHelper.isXUrl(safeUrl) &&
                 (safeUrl.contains("login_verification", ignoreCase = true) ||
                     safeUrl.contains("/home", ignoreCase = true) ||
@@ -1222,15 +1208,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ) {
                 val capturedCookies = webViewStore.readXCookies(browserId)
                 if (capturedCookies.contains("auth_token=")) {
-                    val formatted2fa = xSnap.x2faKey.trim()
-                        .takeIf { it.isNotBlank() }
-                        ?.let { TotpGenerator.formatForMasterMine(it).ifBlank { it } }
-                        .orEmpty()
+                    val confirmedTwoFa = if (xSnap.x2faConfirmed && xSnap.x2faKey.isNotBlank()) {
+                        TotpGenerator.formatForMasterMine(xSnap.x2faKey).ifBlank { xSnap.x2faKey.trim() }
+                    } else {
+                        ""
+                    }
                     repository.upsertXAccount(
                         username = xSnap.xUsername,
                         email = xSnap.xEmail,
                         password = xSnap.xPassword,
-                        twoFaKey = formatted2fa,
+                        twoFaKey = confirmedTwoFa,
                         cookies = capturedCookies
                     )
                 }
@@ -1570,8 +1557,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun openNewMobileBrowserForX(url: String) {
-        if (!TelegramAutomationBus.snapshot().xAutoEnabled) return
+    private fun openNewMobileBrowserForX(url: String, cycleId: Long = TelegramAutomationBus.snapshot().xCycleId) {
+        val snap = TelegramAutomationBus.snapshot()
+        if (!snap.xAutoEnabled) return
         val modernMobileFamilies = setOf(
             com.example.data.model.PhoneOsFamily.ANDROID_15,
             com.example.data.model.PhoneOsFamily.ANDROID_14,
@@ -1596,8 +1584,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }.ifEmpty { compatiblePresets }.randomOrNull() ?: pickNextDifferentBrowserPreset()
 
         addBrowser("", chosenPreset, chosenPhone)
+        val newBrowserId = _activeBrowserId.value
+        val targetCycleId = if (cycleId > 0L) cycleId else snap.xCycleId
+        TelegramAutomationBus.bindXBrowser(getApplication(), newBrowserId, targetCycleId)
         webViewStore.updateXAutoForAll(true)
-        navigateToUrl(url)
+        if (!webViewStore.isMultiProfileSupported()) {
+            viewModelScope.launch {
+                webViewStore.clearBrowserData(newBrowserId)
+                if (TelegramAutomationBus.snapshot().xAutoEnabled && _activeBrowserId.value == newBrowserId) {
+                    navigateToUrl(url)
+                }
+            }
+        } else {
+            navigateToUrl(url)
+        }
     }
 
     fun notifyXAutoStep() {
@@ -1614,33 +1614,44 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun onXCompletedAndSendToTelegram() {
-        val browser = currentBrowser() ?: return
-        if (!TelegramAutomationBus.snapshot().xAutoEnabled || isFinishingXChainStep) return
+    fun onXCompletedAndSendToTelegram(browserId: String = currentBrowser()?.id.orEmpty(), cycleId: Long = -1L) {
+        if (browserId.isBlank()) return
+        val snap = TelegramAutomationBus.snapshot()
+        if (!snap.xAutoEnabled || isFinishingXChainStep) return
+        if (snap.activeXBrowserId.isNotBlank() && snap.activeXBrowserId != browserId) return
+        if (cycleId > 0L && snap.xCycleId != cycleId) return
         isFinishingXChainStep = true
         viewModelScope.launch {
-            runCatching {
+            try {
                 var cookies = ""
                 repeat(8) {
-                    cookies = webViewStore.readXCookies(browser.id)
+                    cookies = webViewStore.readXCookies(browserId)
                     if (cookies.contains("auth_token=") || cookies.contains("ct0=")) {
                         return@repeat
                     }
                     kotlinx.coroutines.delay(400L)
                 }
                 if (cookies.isBlank()) {
-                    cookies = webViewStore.readXCookies(browser.id)
+                    cookies = webViewStore.readXCookies(browserId)
                 }
                 val curSnapshot = TelegramAutomationBus.snapshot()
-                val rawKey = curSnapshot.x2faKey
+                if (!curSnapshot.xAutoEnabled) return@launch
+                if (cycleId > 0L && curSnapshot.xCycleId != cycleId) return@launch
+                if (curSnapshot.activeXBrowserId.isNotBlank() && curSnapshot.activeXBrowserId != browserId) return@launch
+
+                val rawKey = curSnapshot.x2faKey.trim()
                 val formattedKey = if (rawKey.isNotBlank()) {
                     TotpGenerator.formatForMasterMine(rawKey).ifBlank { rawKey }
                 } else {
                     ""
                 }
-                if ((cookies.isNotBlank() || formattedKey.isNotBlank()) &&
-                    (curSnapshot.xUsername.isNotBlank() || curSnapshot.xEmail.isNotBlank())
-                ) {
+                if (formattedKey.isBlank() || cookies.isBlank()) {
+                    _events.tryEmit(
+                        BrowserActionEvent.Message("Could not capture X cookies or 2FA key", isError = true)
+                    )
+                    return@launch
+                }
+                if (curSnapshot.xUsername.isNotBlank() || curSnapshot.xEmail.isNotBlank()) {
                     kotlinx.coroutines.withContext(Dispatchers.IO) {
                         repository.upsertXAccount(
                             username = curSnapshot.xUsername,
@@ -1651,62 +1662,77 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 }
-                if (formattedKey.isBlank() || cookies.isBlank()) {
-                    _events.tryEmit(
-                        BrowserActionEvent.Message("Could not capture X cookies or 2FA key", isError = true)
-                    )
-                    return@runCatching
-                }
-                TelegramAutomationBus.saveXCompletedData(getApplication(), formattedKey, cookies)
+                TelegramAutomationBus.saveXCompletedData(
+                    context = getApplication(),
+                    formattedKey = formattedKey,
+                    cookies = cookies,
+                    cycleId = curSnapshot.xCycleId,
+                    browserId = browserId
+                )
                 _events.tryEmit(BrowserActionEvent.Message("X 2FA key & cookies captured — sending to Master Mine"))
                 if (!TelegramAutomationBus.isTelegramOpen()) {
                     _events.tryEmit(BrowserActionEvent.OpenTelegramVault("#@Master_MIne_Income_1BOT", popupMode = true))
                 }
+            } finally {
+                isFinishingXChainStep = false
             }
-            isFinishingXChainStep = false
         }
     }
 
-    fun onXHumanOrErrorFromBridge(reason: String) {
-        val browser = currentBrowser() ?: return
-        if (!TelegramAutomationBus.snapshot().xAutoEnabled || isFinishingXChainStep) return
+    fun onXHumanOrErrorFromBridge(
+        browserId: String = currentBrowser()?.id.orEmpty(),
+        cycleId: Long = -1L,
+        reason: String
+    ) {
+        if (browserId.isBlank()) return
+        val snap = TelegramAutomationBus.snapshot()
+        if (!snap.xAutoEnabled || isFinishingXChainStep) return
+        if (snap.activeXBrowserId.isNotBlank() && snap.activeXBrowserId != browserId) return
+        if (cycleId > 0L && snap.xCycleId != cycleId) return
         isFinishingXChainStep = true
-        val failedBrowserId = browser.id
-        val tState = _tunnelStatesByBrowser.value[failedBrowserId]
+        val tState = _tunnelStatesByBrowser.value[browserId]
         if (tState is TunnelState.Connected) {
-            tunnelManagerFor(failedBrowserId).markCurrentNodeFlagged()
+            tunnelManagerFor(browserId).markCurrentNodeFlagged()
         }
         viewModelScope.launch {
-            runCatching {
-                val curSnapshot = TelegramAutomationBus.snapshot()
-                if (curSnapshot.xEmail.isNotBlank() && curSnapshot.xUsername.isNotBlank() && curSnapshot.xPassword.isNotBlank()) {
-                    val nextState = TelegramAutomationBus.retryXSameCredsAfterHumanVerification(getApplication(), reason)
+            try {
+                val nextState = TelegramAutomationBus.retryXSameCredsAfterHumanVerification(getApplication(), reason)
+                if (nextState.xPhase == XAutomationPhase.X_SIGNUP) {
                     lastResetXCycleId = nextState.xCycleId
                     lastPreparedXCycleId = nextState.xCycleId
                     lastHandledXSignupOtpKey = ""
                     lastHandledX2faOtpKey = ""
-                    openNewMobileBrowserForX("https://x.com/login")
-                    closeBrowser(failedBrowserId)
+                    openNewMobileBrowserForX("https://x.com/login", nextState.xCycleId)
+                    closeBrowser(browserId)
                     _events.tryEmit(
-                        BrowserActionEvent.Message("$reason — retrying in new browser with same info", isError = true)
+                        BrowserActionEvent.Message(
+                            "$reason — retrying in new browser (${nextState.xSameCredsRetryCount}/${TelegramAutomationBus.MAX_SAME_CREDS_RETRIES})",
+                            isError = true
+                        )
                     )
                 } else {
                     if (_browserSessions.value.size > 1) {
-                        closeBrowser(failedBrowserId)
+                        closeBrowser(browserId)
                     } else {
-                        clearSpecificBrowserOnly(failedBrowserId)
+                        clearSpecificBrowserOnly(browserId)
                     }
+                    lastResetXCycleId = nextState.xCycleId
                     lastPreparedXCycleId = -1L
                     lastHandledXSignupOtpKey = ""
                     lastHandledX2faOtpKey = ""
-                    TelegramAutomationBus.resetXFlow(getApplication(), reason)
-                    _events.tryEmit(BrowserActionEvent.Message("$reason — restarting from beginning", isError = true))
+                    _events.tryEmit(
+                        BrowserActionEvent.Message(
+                            "$reason — limit reached, collecting new info from Telegram",
+                            isError = true
+                        )
+                    )
                     if (!TelegramAutomationBus.isTelegramOpen()) {
                         _events.tryEmit(BrowserActionEvent.OpenTelegramVault("#@Master_MIne_Income_1BOT", popupMode = true))
                     }
                 }
+            } finally {
+                isFinishingXChainStep = false
             }
-            isFinishingXChainStep = false
         }
     }
 
@@ -2890,8 +2916,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _events.tryEmit(BrowserActionEvent.Message("Copied $fieldLabel"))
     }
 
+    private fun formatXAccountTimestamp(createdAt: Long): String {
+        if (createdAt <= 0L) return ""
+        return java.text.SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", java.util.Locale.getDefault())
+            .format(java.util.Date(createdAt))
+    }
+
     fun copySingleXAccountAll(account: XAccountEntity) {
+        val createdText = formatXAccountTimestamp(account.createdAt)
         val formatted = buildString {
+            if (createdText.isNotBlank()) {
+                appendLine("Created: $createdText")
+            }
             appendLine("Username: ${account.username}")
             appendLine("Mail: ${account.email}")
             appendLine("Password: ${account.password}")
@@ -2910,8 +2946,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val formatted = list.mapIndexed { idx, acc ->
+            val createdText = formatXAccountTimestamp(acc.createdAt)
             buildString {
                 appendLine("[${idx + 1}]")
+                if (createdText.isNotBlank()) {
+                    appendLine("Created: $createdText")
+                }
                 appendLine("Username: ${acc.username}")
                 appendLine("Mail: ${acc.email}")
                 appendLine("Password: ${acc.password}")

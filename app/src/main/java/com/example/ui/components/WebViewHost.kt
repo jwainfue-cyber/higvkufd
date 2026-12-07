@@ -46,8 +46,8 @@ fun WebViewHost(
     onHumanOrErrorDetected: (reason: String) -> Unit = {},
     onSignupCompletedCandidate: (browserId: String) -> Unit = {},
     onRequestXOtpFromTelegram: (isExtra2fa: Boolean) -> Unit = {},
-    onXCompletedAndSendToTelegram: () -> Unit = {},
-    onXHumanOrErrorDetected: (reason: String) -> Unit = {},
+    onXCompletedAndSendToTelegram: (browserId: String, cycleId: Long) -> Unit = { _, _ -> },
+    onXHumanOrErrorDetected: (browserId: String, cycleId: Long, reason: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val currentOnPageStarted = rememberUpdatedState(onPageStarted)
@@ -87,8 +87,8 @@ fun WebViewHost(
             onHumanOrErrorDetected = { reason -> currentOnHumanOrError.value(reason) },
             onSignupCompletedCandidate = { bId -> currentOnSignupCandidate.value(bId) },
             onRequestXOtpFromTelegram = { isExtra2fa -> currentOnRequestXOtp.value(isExtra2fa) },
-            onXCompletedAndSendToTelegram = { currentOnXCompleted.value() },
-            onXHumanOrErrorDetected = { reason -> currentOnXHumanOrError.value(reason) }
+            onXCompletedAndSendToTelegram = { bId, cId -> currentOnXCompleted.value(bId, cId) },
+            onXHumanOrErrorDetected = { bId, cId, reason -> currentOnXHumanOrError.value(bId, cId, reason) }
         )
     }
 

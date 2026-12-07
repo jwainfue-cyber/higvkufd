@@ -39,12 +39,12 @@ object TotpGenerator {
             val cleaned = normalizeSecret(uriMatch.groupValues[1])
             if (cleaned.length >= 16) return cleaned
         }
-        val groupedMatch = Regex("\\b([A-Z2-7]{4}(?:\\s+[A-Z2-7]{4}){3,7})\\b", RegexOption.IGNORE_CASE).find(trimmed)
+        val groupedMatch = Regex("\\b([A-Z2-7]{4}(?:[\\s-]+[A-Z2-7]{4}){3,7})\\b").find(trimmed)
         if (groupedMatch != null) {
             val cleaned = normalizeSecret(groupedMatch.groupValues[1])
             if (cleaned.length >= 16) return cleaned
         }
-        val rawMatch = Regex("\\b([A-Z2-7]{16,64})\\b", RegexOption.IGNORE_CASE).find(trimmed)
+        val rawMatch = Regex("\\b([A-Z2-7]{16,64})\\b").find(trimmed)
         if (rawMatch != null) {
             val cleaned = normalizeSecret(rawMatch.groupValues[1])
             if (cleaned.length >= 16) return cleaned

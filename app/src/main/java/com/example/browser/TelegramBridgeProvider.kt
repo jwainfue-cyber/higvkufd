@@ -145,6 +145,9 @@ private fun AutomationBridgeState.toBundle(): Bundle = Bundle().apply {
     putString("x_2fa_totp_code", x2faTotpCode)
     putString("x_cookies", xCookies)
     putLong("x_2fa_otp_retry_nonce", x2faOtpRetryNonce)
+    putString("active_x_browser_id", activeXBrowserId)
+    putBoolean("x_2fa_confirmed", x2faConfirmed)
+    putInt("x_same_creds_retry_count", xSameCredsRetryCount)
 }
 
 private fun Bundle?.toBridgeState(): AutomationBridgeState {
@@ -178,7 +181,10 @@ private fun Bundle?.toBridgeState(): AutomationBridgeState {
         x2faKey = getString("x_2fa_key", "").orEmpty(),
         x2faTotpCode = getString("x_2fa_totp_code", "").orEmpty(),
         xCookies = getString("x_cookies", "").orEmpty(),
-        x2faOtpRetryNonce = getLong("x_2fa_otp_retry_nonce", 0L)
+        x2faOtpRetryNonce = getLong("x_2fa_otp_retry_nonce", 0L),
+        activeXBrowserId = getString("active_x_browser_id", "").orEmpty(),
+        x2faConfirmed = getBoolean("x_2fa_confirmed", false),
+        xSameCredsRetryCount = getInt("x_same_creds_retry_count", 0)
     )
 }
 

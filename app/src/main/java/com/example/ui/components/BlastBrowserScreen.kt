@@ -483,11 +483,11 @@ fun BlastBrowserScreen(
                             onRequestXOtpFromTelegram = { isExtra2fa ->
                                 browserViewModel.requestXOtpFromBridge(isExtra2fa)
                             },
-                            onXCompletedAndSendToTelegram = {
-                                browserViewModel.onXCompletedAndSendToTelegram()
+                            onXCompletedAndSendToTelegram = { bId, cId ->
+                                browserViewModel.onXCompletedAndSendToTelegram(bId, cId)
                             },
-                            onXHumanOrErrorDetected = { reason ->
-                                browserViewModel.onXHumanOrErrorFromBridge(reason)
+                            onXHumanOrErrorDetected = { bId, cId, reason ->
+                                browserViewModel.onXHumanOrErrorFromBridge(bId, cId, reason)
                             }
                         )
                     }

@@ -55,7 +55,10 @@ data class AutomationBridgeState(
     val x2faKey: String = "",
     val x2faTotpCode: String = "",
     val xCookies: String = "",
-    val x2faOtpRetryNonce: Long = 0L
+    val x2faOtpRetryNonce: Long = 0L,
+    val activeXBrowserId: String = "",
+    val x2faConfirmed: Boolean = false,
+    val xSameCredsRetryCount: Int = 0
 ) {
     fun toJsonString(): String {
         return JSONObject().apply {
@@ -86,6 +89,9 @@ data class AutomationBridgeState(
             put("hasXCookies", xCookies.isNotBlank())
             put("xCookies", xCookies)
             put("x2faOtpRetryNonce", x2faOtpRetryNonce)
+            put("activeXBrowserId", activeXBrowserId)
+            put("x2faConfirmed", x2faConfirmed)
+            put("xSameCredsRetryCount", xSameCredsRetryCount)
         }.toString()
     }
 }
@@ -100,6 +106,7 @@ object TelegramAutomationBus {
     private const val KEY_BLOCKED_OTPS = "blocked_otps"
     private const val KEY_X_AUTO_ENABLED = "x_auto_enabled"
     private const val KEY_X_BLOCKED_OTPS = "x_blocked_otps"
+    const val MAX_SAME_CREDS_RETRIES = 2
 
     private val lock = Any()
     private val _state = MutableStateFlow(AutomationBridgeState())
@@ -377,6 +384,9 @@ object TelegramAutomationBus {
                     x2faTotpCode = "",
                     xCookies = "",
                     x2faOtpRetryNonce = 0L,
+                    activeXBrowserId = "",
+                    x2faConfirmed = false,
+                    xSameCredsRetryCount = 0,
                     statusMessage = "xAuto ON — opening Telegram bots"
                 )
             } else {
@@ -393,6 +403,10 @@ object TelegramAutomationBus {
                     x2faKey = "",
                     x2faTotpCode = "",
                     xCookies = "",
+                    x2faOtpRetryNonce = 0L,
+                    activeXBrowserId = "",
+                    x2faConfirmed = false,
+                    xSameCredsRetryCount = 0,
                     statusMessage = "xAuto OFF"
                 )
             }
@@ -422,6 +436,9 @@ object TelegramAutomationBus {
                 x2faTotpCode = "",
                 xCookies = "",
                 x2faOtpRetryNonce = 0L,
+                activeXBrowserId = "",
+                x2faConfirmed = false,
+                xSameCredsRetryCount = 0,
                 statusMessage = "Starting xAuto cycle..."
             )
             _state.value = next
@@ -440,6 +457,18 @@ object TelegramAutomationBus {
                 xPhase = XAutomationPhase.WAIT_TAKSLY_EMAIL,
                 xUsername = cleanUser,
                 xPassword = cleanPass,
+                xEmail = "",
+                xSignupOtp = "",
+                x2faOtp = "",
+                xLastFilledSignupOtp = "",
+                xLastFilled2faOtp = "",
+                x2faKey = "",
+                x2faTotpCode = "",
+                xCookies = "",
+                x2faOtpRetryNonce = 0L,
+                activeXBrowserId = "",
+                x2faConfirmed = false,
+                xSameCredsRetryCount = 0,
                 statusMessage = "MMX captured @$cleanUser"
             )
             _state.value = next
@@ -466,8 +495,22 @@ object TelegramAutomationBus {
                 x2faTotpCode = "",
                 xCookies = "",
                 x2faOtpRetryNonce = 0L,
+                activeXBrowserId = "",
+                x2faConfirmed = false,
+                xSameCredsRetryCount = 0,
                 statusMessage = "Taksly captured ${email.trim()}"
             )
+            _state.value = next
+            return next
+        }
+    }
+
+    fun bindXBrowser(context: Context, browserId: String, cycleId: Long): AutomationBridgeState {
+        ensureInitialized(context)
+        synchronized(lock) {
+            val cur = _state.value
+            if (!cur.xAutoEnabled || cycleId != cur.xCycleId || browserId.isBlank()) return cur
+            val next = cur.copy(activeXBrowserId = browserId)
             _state.value = next
             return next
         }
@@ -590,15 +633,34 @@ object TelegramAutomationBus {
         }
     }
 
-    fun saveX2faKeyAndTotp(context: Context, formattedKey: String, totpCode: String): AutomationBridgeState {
+    private fun isActiveXBrowserPhase(phase: XAutomationPhase): Boolean {
+        return phase == XAutomationPhase.X_SIGNUP ||
+            phase == XAutomationPhase.NEED_X_SIGNUP_OTP ||
+            phase == XAutomationPhase.X_SIGNUP_OTP_READY ||
+            phase == XAutomationPhase.X_TWO_FACTOR_ENROLL ||
+            phase == XAutomationPhase.NEED_X_2FA_OTP ||
+            phase == XAutomationPhase.X_2FA_OTP_READY
+    }
+
+    fun saveX2faKeyAndTotp(
+        context: Context,
+        formattedKey: String,
+        totpCode: String,
+        cycleId: Long = -1L,
+        browserId: String = ""
+    ): AutomationBridgeState {
         ensureInitialized(context)
         synchronized(lock) {
             val cur = _state.value
             if (!cur.xAutoEnabled) return cur
+            if (!isActiveXBrowserPhase(cur.xPhase)) return cur
+            if (cycleId > 0L && cycleId != cur.xCycleId) return cur
+            if (browserId.isNotBlank() && cur.activeXBrowserId.isNotBlank() && browserId != cur.activeXBrowserId) return cur
             val next = cur.copy(
                 xPhase = XAutomationPhase.X_TWO_FACTOR_ENROLL,
                 x2faKey = formattedKey.trim(),
                 x2faTotpCode = totpCode.trim(),
+                x2faConfirmed = false,
                 statusMessage = "TOTP generated from QR"
             )
             _state.value = next
@@ -606,16 +668,25 @@ object TelegramAutomationBus {
         }
     }
 
-    fun saveXCompletedData(context: Context, formattedKey: String, cookies: String): AutomationBridgeState {
+    fun saveXCompletedData(
+        context: Context,
+        formattedKey: String,
+        cookies: String,
+        cycleId: Long = -1L,
+        browserId: String = ""
+    ): AutomationBridgeState {
         ensureInitialized(context)
         synchronized(lock) {
             val cur = _state.value
             if (!cur.xAutoEnabled) return cur
+            if (cycleId > 0L && cycleId != cur.xCycleId) return cur
+            if (browserId.isNotBlank() && cur.activeXBrowserId.isNotBlank() && browserId != cur.activeXBrowserId) return cur
             val nextKey = formattedKey.trim().ifBlank { cur.x2faKey }
             val next = cur.copy(
                 xPhase = XAutomationPhase.SEND_MMX_2FA_AND_COOKIES,
                 x2faKey = nextKey,
                 xCookies = cookies,
+                x2faConfirmed = true,
                 statusMessage = "Sending 2FA key & X cookies to Master Mine..."
             )
             _state.value = next
@@ -646,6 +717,9 @@ object TelegramAutomationBus {
                 x2faTotpCode = "",
                 xCookies = "",
                 x2faOtpRetryNonce = 0L,
+                activeXBrowserId = "",
+                x2faConfirmed = false,
+                xSameCredsRetryCount = 0,
                 statusMessage = if (keepX) "X account done! Restarting cycle..." else "X account done"
             )
             _state.value = next
@@ -676,6 +750,9 @@ object TelegramAutomationBus {
                 x2faTotpCode = "",
                 xCookies = "",
                 x2faOtpRetryNonce = 0L,
+                activeXBrowserId = "",
+                x2faConfirmed = false,
+                xSameCredsRetryCount = 0,
                 statusMessage = reason
             )
             _state.value = next
@@ -687,10 +764,16 @@ object TelegramAutomationBus {
         ensureInitialized(context)
         synchronized(lock) {
             val cur = _state.value
-            if (!cur.xAutoEnabled || cur.xEmail.isBlank() || cur.xUsername.isBlank() || cur.xPassword.isBlank()) {
+            if (!cur.xAutoEnabled ||
+                cur.xEmail.isBlank() ||
+                cur.xUsername.isBlank() ||
+                cur.xPassword.isBlank() ||
+                cur.xSameCredsRetryCount >= MAX_SAME_CREDS_RETRIES
+            ) {
                 return resetXFlow(context, reason)
             }
             val nextCycle = cur.xCycleId + 1L
+            val nextRetryCount = cur.xSameCredsRetryCount + 1
             val next = cur.copy(
                 xAutoEnabled = true,
                 xPhase = XAutomationPhase.X_SIGNUP,
@@ -703,7 +786,10 @@ object TelegramAutomationBus {
                 x2faTotpCode = "",
                 xCookies = "",
                 x2faOtpRetryNonce = 0L,
-                statusMessage = "$reason — retrying in new browser..."
+                activeXBrowserId = "",
+                x2faConfirmed = false,
+                xSameCredsRetryCount = nextRetryCount,
+                statusMessage = "$reason — retrying (${nextRetryCount}/$MAX_SAME_CREDS_RETRIES) in new browser..."
             )
             _state.value = next
             return next
