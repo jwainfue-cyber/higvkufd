@@ -1511,225 +1511,90 @@ object TelegramAutomationScript {
                   return m && m[1] ? m[1].trim() : '';
                 }
 
-                function isActiveChatMatchingX(matchTerms) {
-                  const activeTitle = getActiveChatTitleText();
-                  if (!activeTitle) return false;
-                  return matchTerms.some(t => activeTitle.includes(t.toLowerCase()));
-                }
-
-                async function switchToBotChatX(botHandle, matchTerms, myToken, searchQuery) {
-                  if (isActiveChatMatchingX(matchTerms)) {
-                    return true;
-                  }
-
-                  logTg('xAuto: Switching chat to ' + (botHandle ? ('@' + botHandle) : (searchQuery || '')), 'INFO');
-
-                  // 1. Try direct Telegram Web K hash navigation only if hash actually differs
-                  if (botHandle) {
-                    try {
-                      const targetHash = '#@' + botHandle;
-                      const curHash = window.location.hash || '';
-                      if (curHash.toLowerCase() !== targetHash.toLowerCase()) {
-                        window.location.hash = targetHash;
-                        for (let w = 0; w < 12; w++) {
-                          if (!isXAutoActive(myToken)) return false;
-                          await sleep(100);
-                          if (isActiveChatMatchingX(matchTerms)) {
-                            logTg('xAuto: Opened @' + botHandle + ' via hash!', 'SUCCESS');
-                            return true;
-                          }
-                        }
-                      }
-                    } catch (_) {}
-                  }
-
-                  // 2. Check chat list rows (open mobile chat list if needed via Back button)
-                  const chatListEl = document.querySelector('#chatlist-container, .chatlist-top, .sidebar-left .chatlist');
-                  const chatListVisible = chatListEl && chatListEl.getBoundingClientRect().right > 40 && chatListEl.getBoundingClientRect().left >= -10;
-                  if (!chatListVisible) {
-                    const backBtn = findVisibleMobileBackButton();
-                    if (backBtn) {
-                      dispatchFullTap(backBtn);
-                      for (let w = 0; w < 12; w++) {
-                        if (!isXAutoActive(myToken)) return false;
-                        await sleep(100);
-                        const rowsNow = document.querySelectorAll('#chatlist-container a.row, .chatlist-chat, a.row[data-peer-id], .sidebar-left a.row');
-                        if (rowsNow.length > 0) break;
-                      }
-                    }
-                  }
-
-                  for (let attempt = 0; attempt < 6; attempt++) {
-                    if (!isXAutoActive(myToken)) return false;
-                    const chatRows = document.querySelectorAll('#chatlist-container a.row, .chatlist-chat, a.row[data-peer-id], .sidebar-left a.row');
-                    for (const chat of chatRows) {
-                      const titleEl = chat.querySelector('.peer-title, .title, [class*="title"]');
-                      const titleText = (titleEl ? getButtonTextWithEmoji(titleEl) : '').toLowerCase();
-                      const hrefText = (chat.getAttribute('href') || '').toLowerCase();
-                      if ((titleText && matchTerms.some(t => titleText.includes(t.toLowerCase()))) ||
-                          (botHandle && hrefText.includes(botHandle.toLowerCase()))) {
-                        chat.scrollIntoView({ block: 'center' });
-                        await sleep(60);
-                        dispatchFullTap(chat);
-                        for (let w = 0; w < 20; w++) {
-                          if (!isXAutoActive(myToken)) return false;
-                          await sleep(100);
-                          if (isActiveChatMatchingX(matchTerms)) {
-                            logTg('xAuto: Switched to ' + (titleText || botHandle) + '!', 'SUCCESS');
-                            return true;
-                          }
-                        }
-                      }
-                    }
-                    await sleep(180);
-                  }
-
-                  // 3. Search bar fallback in sidebar
-                  const queries = [];
-                  if (botHandle) queries.push('@' + botHandle);
-                  if (searchQuery && searchQuery.trim()) queries.push(searchQuery.trim());
-                  for (const q of queries) {
-                    const searchInput = document.querySelector('.sidebar-header input.input-search, .input-search input, input.input-search, #chatlist-container input[type="search"], .sidebar-left input');
-                    if (searchInput && searchInput.isConnected) {
-                      try {
-                        dispatchFullTap(searchInput);
-                        searchInput.focus();
-                        searchInput.value = q;
-                        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-                        let matchedRow = null;
-                        for (let s = 0; s < 16; s++) {
-                          if (!isXAutoActive(myToken)) return false;
-                          await sleep(150);
-                          const searchRows = document.querySelectorAll('#search-container a.row, .search-group a.row, .chatlist-chat, a.row[data-peer-id], .sidebar-left a.row');
-                          for (const chat of searchRows) {
-                            const titleEl = chat.querySelector('.peer-title, .title, [class*="title"]');
-                            const titleText = (titleEl ? getButtonTextWithEmoji(titleEl) : (chat.innerText || '')).toLowerCase();
-                            const rowFull = (chat.innerText || chat.textContent || '').toLowerCase();
-                            if ((titleText && matchTerms.some(t => titleText.includes(t.toLowerCase()))) ||
-                                (botHandle && rowFull.includes(botHandle.toLowerCase()))) {
-                              matchedRow = chat;
-                              break;
-                            }
-                          }
-                          if (matchedRow) break;
-                        }
-                        if (matchedRow) {
-                          matchedRow.scrollIntoView({ block: 'center' });
-                          await sleep(60);
-                          dispatchFullTap(matchedRow);
-                          for (let w = 0; w < 20; w++) {
-                            if (!isXAutoActive(myToken)) return false;
-                            await sleep(100);
-                            if (isActiveChatMatchingX(matchTerms)) {
-                              logTg('xAuto: Switched via search to @' + (botHandle || q) + '!', 'SUCCESS');
-                              return true;
-                            }
-                          }
-                        }
-                      } catch (_) {}
-                    }
-                  }
-
-                  if (botHandle) {
-                    const targetUrl = 'https://web.telegram.org/k/#@' + botHandle;
-                    logTg('xAuto: Navigating into @' + botHandle + '...', 'WARN');
-                    window.location.href = targetUrl;
-                    for (let w = 0; w < 15; w++) {
-                      if (!isXAutoActive(myToken)) return false;
-                      await sleep(100);
-                      if (isActiveChatMatchingX(matchTerms)) return true;
-                    }
-                  }
-                  return false;
-                }
-
-                async function waitForBotChatReadyX(matchTerms, myToken) {
-                  for (let i = 0; i < 35; i++) {
-                    if (!isXAutoActive(myToken)) return false;
-                    if (!isActiveChatUpdatingX() && (!matchTerms || isActiveChatMatchingX(matchTerms))) {
-                      const scope = getActiveChatContainer();
-                      const hasContent = scope && !!scope.querySelector('.bubble, .reply-markup-button, .reply-keyboard');
-                      if (hasContent || i >= 6) break;
-                    }
-                    await sleep(100);
-                  }
-                  await sleep(120);
-                  return isXAutoActive(myToken) && (!matchTerms || isActiveChatMatchingX(matchTerms));
-                }
-
-                let xResetClickedAt = 0;
-                function findTaskOrHandleCancelX() {
-                  const taskBtn = findTasksButton();
+                function findMmxTaskOrHandleReset() {
+                  const taskBtn = findMmxTasksButton();
                   if (taskBtn) return taskBtn;
 
-                  const now = Date.now();
                   const returnMenuBtn = findReturnToMainMenuButton();
                   if (returnMenuBtn) {
-                    if (now - xResetClickedAt >= 1200) {
-                      xResetClickedAt = now;
-                      logTg('xAuto: Clicking Return to main menu...', 'WARN');
-                      tapTelegramButton(returnMenuBtn, false);
+                    if (!returnMenuBtn._clicked) {
+                      returnMenuBtn._clicked = true;
+                      logTg('xAuto MMX: Clicking Return to main menu...', 'WARN');
+                      dispatchFullTap(returnMenuBtn);
+                      setTimeout(() => { delete returnMenuBtn._clicked; }, 3000);
                     }
                     return null;
                   }
 
                   ensureReplyKeyboardVisibleIfCollapsed();
 
-                  const cancelBtn = findCancelButton();
+                  const cancelBtn = findCancelButton() || findMmxBackButton();
                   if (cancelBtn) {
-                    if (now - xResetClickedAt >= 1200) {
-                      xResetClickedAt = now;
-                      logTg('xAuto: Tasks not found, clicking Cancel...', 'WARN');
-                      tapTelegramButton(cancelBtn, false);
+                    if (!cancelBtn._clicked) {
+                      cancelBtn._clicked = true;
+                      logTg('xAuto MMX: Tasks not found, clicking Cancel/Back...', 'WARN');
+                      dispatchFullTap(cancelBtn);
+                      setTimeout(() => { delete cancelBtn._clicked; }, 3000);
                     }
                     return null;
                   }
                   return null;
                 }
 
-                async function executeXStepWithVerify(stepName, findBtnFn, isConfirmedFn, fastPoll, myToken, onBeforeClick) {
+                async function executeXStepWithVerify(stepName, findBtnFn, isConfirmedFn, fastPoll, myToken) {
                   logTg('xAuto searching: ' + stepName);
-                  const pollDelay = fastPoll ? 80 : 180;
-                  const maxSearch = fastPoll ? 160 : 120;
+                  const pollDelay = fastPoll ? 80 : 400;
+                  const maxSearch = fastPoll ? 150 : 180;
+                  const isFinalStartStep = /Final Start button/i.test(stepName);
 
                   let btn = null;
                   for (let i = 0; i < maxSearch; i++) {
                     if (!isXAutoActive(myToken)) return false;
-                    if (isConfirmedFn()) return true;
                     btn = findBtnFn();
                     if (btn) break;
-                    ensureReplyKeyboardVisibleIfCollapsed();
                     await sleep(pollDelay);
                   }
+
                   if (!btn) {
                     logTg('xAuto ' + stepName + ' not found.', 'ERROR');
                     return false;
                   }
 
-                  for (let attempt = 1; attempt <= 20; attempt++) {
+                  if (isFinalStartStep) await sleep(400);
+
+                  for (let attempt = 1; attempt <= 30; attempt++) {
                     if (!isXAutoActive(myToken)) return false;
-                    if (isConfirmedFn()) {
-                      logTg('xAuto ' + stepName + ' confirmed!', 'SUCCESS');
-                      return true;
-                    }
                     btn = findBtnFn();
+
                     if (!btn) {
-                      await sleep(250);
-                      continue;
-                    }
-                    if (typeof onBeforeClick === 'function') {
-                      try { onBeforeClick(); } catch (_) {}
-                    }
-                    await sleep(40);
-                    tapTelegramButton(btn, attempt % 3 === 0);
-                    await waitForMessageDelivery(4000, myToken);
-                    for (let w = 0; w < 24; w++) {
-                      if (!isXAutoActive(myToken)) return false;
-                      await sleep(150);
                       if (isConfirmedFn()) {
                         logTg('xAuto ' + stepName + ' confirmed!', 'SUCCESS');
                         return true;
                       }
+                      await sleep(900);
+                      continue;
+                    }
+
+                    const beforeSnap = getChatSnapshotCount();
+                    const clickTarget = btn.closest('button, .reply-markup-button') || btn;
+                    clickTarget.click();
+
+                    await waitForMessageDelivery(5000, myToken);
+                    if (!isXAutoActive(myToken)) return false;
+
+                    const waitChecks = isFinalStartStep ? 15 : 20;
+                    for (let w = 0; w < waitChecks; w++) {
+                      await sleep(250);
+                      if (!isXAutoActive(myToken)) return false;
+                      if (isConfirmedFn()) {
+                        logTg('xAuto ' + stepName + ' confirmed!', 'SUCCESS');
+                        return true;
+                      }
+                    }
+
+                    const afterSnap = getChatSnapshotCount();
+                    if (afterSnap !== beforeSnap && isConfirmedFn()) {
+                      return true;
                     }
                   }
                   return false;
@@ -1738,158 +1603,88 @@ object TelegramAutomationScript {
                 async function runXMasterMineCredsFlow(myToken) {
                   const mmxTerms = ['master mine income x', 'master mine'];
                   logTg('xAuto: Opening @Master_MIne_Income_1BOT...', 'INFO');
-                  const switched = await switchToBotChatX('Master_MIne_Income_1BOT', mmxTerms, myToken, 'Master Mine Income X');
-                  if (!switched || !(await waitForBotChatReadyX(mmxTerms, myToken))) {
-                    setTimeout(() => { window.__tgLastXCycleId = -1; }, 1000);
+                  const switched = await switchToBotChat('Master_MIne_Income_1BOT', mmxTerms, myToken, 'Master Mine Income X');
+                  if (!switched || !(await waitForBotChatReady(mmxTerms, myToken))) {
+                    setTimeout(() => { window.__tgLastXCycleId = -1; }, 1500);
                     return;
                   }
 
-                  let tasksClickedThisCycle = false;
-                  let afterTasksKey = '';
-                  let afterTwitterTaskKey = '';
-                  let resetClicks = 0;
-                  let lastResetAt = 0;
-                  let tasksAttempts = 0;
+                  const keyBeforeMmxTasks = getLastIncomingBubbleKey();
+                  const hasFreshMmxBtnAfterTasks = matcher => {
+                    const fresh = getIncomingBubblesAfterKey(keyBeforeMmxTasks);
+                    return fresh.some(b => {
+                      const btns = [...b.querySelectorAll('button, div[role="button"], .reply-markup-button')].filter(isRealTelegramButton);
+                      return btns.some(el => matcher(getButtonTextWithEmoji(el)));
+                    });
+                  };
 
-                  const findFreshTwitterTask = () => findTelegramButtonAfterKey(
-                    txt => /twitter\s*task/i.test(txt),
-                    afterTasksKey,
-                    1
-                  );
-                  const findFresh2faCook = () => findTelegramButtonAfterKey(
-                    txt => {
-                      const low = txt.toLowerCase();
-                      return low.includes('twitter') && low.includes('2fa') && low.includes('cook');
-                    },
-                    afterTwitterTaskKey || afterTasksKey,
-                    1
-                  );
-
-                  // Start fresh from Tasks -> Twitter Task -> Twitter 2FA+Cook; never reuse old cycle inline buttons
-                  for (let i = 0; i < 60; i++) {
-                    if (!isXAutoActive(myToken)) return;
-                    ensureReplyKeyboardVisibleIfCollapsed();
-
-                    if (tasksClickedThisCycle) {
-                      const t2faBtn = findFresh2faCook();
-                      if (t2faBtn) {
-                        break;
-                      }
-                      const twitterTaskBtn = findFreshTwitterTask();
-                      if (twitterTaskBtn) {
-                        const keyBeforeTwTask = getLastIncomingBubbleKey();
-                        logTg('xAuto MMX: Twitter Task visible, clicking...', 'INFO');
-                        tapTelegramButton(twitterTaskBtn, i % 3 === 2);
-                        await waitForMessageDelivery(3500, myToken);
-                        let got2faMenu = false;
-                        for (let w = 0; w < 40; w++) {
-                          if (!isXAutoActive(myToken)) return;
-                          afterTwitterTaskKey = keyBeforeTwTask;
-                          if (findFresh2faCook()) {
-                            got2faMenu = true;
-                            await sleep(80);
-                            break;
-                          }
-                          await sleep(120);
-                        }
-                        if (got2faMenu) break;
-                        continue;
-                      }
+                  if (findMmxTasksButton() || findReturnToMainMenuButton() || findCancelButton() || findMmxBackButton() ||
+                      (!findMmxTwitterTaskButton() && !findMmxTwitter2faCookButton())) {
+                    const step1Ok = await executeXStepWithVerify(
+                      'Tasks / Cancel (MMX)',
+                      () => isActiveChatMatching(mmxTerms) ? findMmxTaskOrHandleReset() : null,
+                      () => isActiveChatMatching(mmxTerms) && (
+                        hasFreshMmxBtnAfterTasks(txt => /twitter\s*task/i.test(txt)) ||
+                        hasFreshMmxBtnAfterTasks(txt => {
+                          const low = txt.toLowerCase();
+                          return low.includes('twitter') && low.includes('2fa') && low.includes('cook');
+                        })
+                      ),
+                      false,
+                      myToken
+                    );
+                    if (!step1Ok || !isXAutoActive(myToken)) {
+                      setTimeout(() => { window.__tgLastXCycleId = -1; }, 1500);
+                      return;
                     }
-
-                    const tasksBtn = findMmxTasksButton();
-                    if (!tasksClickedThisCycle && tasksBtn && (tasksAttempts < 2 || resetClicks > 0)) {
-                      tasksAttempts++;
-                      const keyBeforeTasks = getLastIncomingBubbleKey();
-                      logTg('xAuto MMX: Clicking Tasks...', 'INFO');
-                      tapTelegramButton(tasksBtn, i % 3 === 2);
-                      await waitForMessageDelivery(3500, myToken);
-                      for (let w = 0; w < 40; w++) {
-                        if (!isXAutoActive(myToken)) return;
-                        afterTasksKey = keyBeforeTasks;
-                        if (findFresh2faCook() || findFreshTwitterTask()) {
-                          tasksClickedThisCycle = true;
-                          break;
-                        }
-                        await sleep(120);
-                      }
-                      if (tasksClickedThisCycle) continue;
-                    }
-
-                    // If Tasks is not visible (e.g. stuck on old unfinished Set 2FA or submenu), exit via Cancel / Menu / Back
-                    if (!tasksClickedThisCycle && !tasksBtn) {
-                      const latest2faBtn = findFresh2faCook();
-                      if (latest2faBtn) {
-                        tasksClickedThisCycle = true;
-                        break;
-                      }
-                      const latestTwBtn = findFreshTwitterTask();
-                      if (latestTwBtn) {
-                        tasksClickedThisCycle = true;
-                        continue;
-                      }
-                      if (resetClicks < 3 && Date.now() - lastResetAt > 1200) {
-                        const resetBtn = findCancelButton() || findReturnToMainMenuButton() || findMmxBackButton();
-                        if (resetBtn) {
-                          resetClicks++;
-                          lastResetAt = Date.now();
-                          tasksAttempts = 0;
-                          logTg('xAuto MMX: Returning to main menu before Tasks...', 'WARN');
-                          tapTelegramButton(resetBtn, false);
-                          await waitForMessageDelivery(3500, myToken);
-                          await sleep(150);
-                          continue;
-                        }
-                      }
-                    } else if (!tasksClickedThisCycle && resetClicks < 3 && tasksAttempts >= 2 && Date.now() - lastResetAt > 1200) {
-                      const resetBtn = findCancelButton() || findReturnToMainMenuButton() || findMmxBackButton();
-                      if (resetBtn) {
-                        resetClicks++;
-                        lastResetAt = Date.now();
-                        tasksAttempts = 0;
-                        logTg('xAuto MMX: Clicking Cancel/Menu before Tasks...', 'WARN');
-                        tapTelegramButton(resetBtn, false);
-                        await waitForMessageDelivery(3500, myToken);
-                        await sleep(150);
-                        continue;
-                      }
-                    }
-                    await sleep(150);
                   }
 
-                  if (!isXAutoActive(myToken)) return;
+                  if (findMmxTwitterTaskButton() && !hasFreshMmxBtnAfterTasks(txt => {
+                    const low = txt.toLowerCase();
+                    return low.includes('twitter') && low.includes('2fa') && low.includes('cook');
+                  })) {
+                    const keyBeforeTwTask = getLastIncomingBubbleKey();
+                    const step2Ok = await executeXStepWithVerify(
+                      'Twitter Task (MMX)',
+                      () => isActiveChatMatching(mmxTerms) ? findMmxTwitterTaskButton() : null,
+                      () => isActiveChatMatching(mmxTerms) && !!findMmxTwitter2faCookButton() &&
+                        (getIncomingBubblesAfterKey(keyBeforeTwTask).length > 0 || !findMmxTwitterTaskButton()),
+                      false,
+                      myToken
+                    );
+                    if (!step2Ok || !isXAutoActive(myToken)) {
+                      setTimeout(() => { window.__tgLastXCycleId = -1; }, 1500);
+                      return;
+                    }
+                  }
 
                   // Snapshot strictly BEFORE clicking Twitter 2FA+Cook so we NEVER read old Username/Password
                   const lastIncomingKeyBeforeCreds = getLastIncomingBubbleKey();
-
-                  const clicked2faCook = await executeXStepWithVerify(
+                  const step3Ok = await executeXStepWithVerify(
                     'Twitter 2FA+Cook',
-                    () => (isActiveChatMatchingX(mmxTerms) || /twitter\s*tasks/i.test(getChatAreaText())) ? findFresh2faCook() : null,
+                    () => isActiveChatMatching(mmxTerms) ? findMmxTwitter2faCookButton() : null,
                     () => {
+                      if (!isActiveChatMatching(mmxTerms)) return false;
                       const freshBubbles = getIncomingBubblesAfterKey(lastIncomingKeyBeforeCreds);
-                      for (const b of freshBubbles) {
-                        if (parseXCredentialsFromText(b.innerText || b.textContent || '')) return true;
-                      }
-                      return false;
+                      return freshBubbles.some(b => !!parseXCredentialsFromText(b.innerText || b.textContent || ''));
                     },
-                    true,
+                    false,
                     myToken
                   );
-                  if (!clicked2faCook || !isXAutoActive(myToken)) {
+                  if (!step3Ok || !isXAutoActive(myToken)) {
                     const cancelStuck = findCancelButton();
                     if (cancelStuck) {
-                      tapTelegramButton(cancelStuck, false);
-                      await sleep(300);
+                      dispatchFullTap(cancelStuck);
                     }
-                    setTimeout(() => { window.__tgLastXCycleId = -1; }, 1000);
+                    setTimeout(() => { window.__tgLastXCycleId = -1; }, 1500);
                     return;
                   }
 
-                  // Extract strictly from newly arrived incoming bubbles after click
-                  let captured = null;
+                  logTg('xAuto MMX: Waiting for fresh Username/Password...', 'INFO');
                   for (let i = 0; i < 60; i++) {
                     if (!isXAutoActive(myToken)) return;
                     const freshBubbles = getIncomingBubblesAfterKey(lastIncomingKeyBeforeCreds);
+                    let captured = null;
                     for (let bIdx = freshBubbles.length - 1; bIdx >= 0; bIdx--) {
                       const c = parseXCredentialsFromText(freshBubbles[bIdx].innerText || freshBubbles[bIdx].textContent || '');
                       if (c) {
@@ -1897,152 +1692,114 @@ object TelegramAutomationScript {
                         break;
                       }
                     }
-                    if (captured) break;
-                    await sleep(150);
-                  }
-
-                  if (!captured) {
-                    logTg('xAuto MMX: Failed to capture fresh Username/Password.', 'ERROR');
-                    const cancelStuck = findCancelButton();
-                    if (cancelStuck) {
-                      tapTelegramButton(cancelStuck, false);
-                      await sleep(300);
+                    if (captured) {
+                      logTg('xAuto MMX captured @' + captured.username + ' -> Switching to Taksly Bot', 'SUCCESS');
+                      if (window.AndroidTgBridge && typeof window.AndroidTgBridge.onXCredentialsCaptured === 'function') {
+                        window.AndroidTgBridge.onXCredentialsCaptured(captured.username, captured.password);
+                      }
+                      await runXTakslyEmailFlow(myToken);
+                      return;
                     }
-                    setTimeout(() => { window.__tgLastXCycleId = -1; }, 1000);
-                    return;
+                    await sleep(500);
                   }
 
-                  logTg('xAuto MMX captured @' + captured.username + ' -> Switching to Taksly Bot', 'SUCCESS');
-                  if (window.AndroidTgBridge && typeof window.AndroidTgBridge.onXCredentialsCaptured === 'function') {
-                    window.AndroidTgBridge.onXCredentialsCaptured(captured.username, captured.password);
+                  logTg('xAuto MMX: Failed to capture fresh Username/Password.', 'ERROR');
+                  const cancelStuck = findCancelButton();
+                  if (cancelStuck) {
+                    dispatchFullTap(cancelStuck);
                   }
-                  await sleep(100);
-                  await runXTakslyEmailFlow(myToken);
+                  setTimeout(() => { window.__tgLastXCycleId = -1; }, 1500);
                 }
 
                 async function runXTakslyEmailFlow(myToken) {
                   const takslyTerms = ['taksly', 'taskl1'];
                   logTg('xAuto: Switching to Taksly Bot...', 'INFO');
-                  const switched = await switchToBotChatX('Taskl1_bot', takslyTerms, myToken, 'Taksly');
-                  if (!switched || !(await waitForBotChatReadyX(takslyTerms, myToken))) {
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                  const switched = await switchToBotChat('Taskl1_bot', takslyTerms, myToken, 'Taksly');
+                  if (!switched || !(await waitForBotChatReady(takslyTerms, myToken))) {
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
-                  let afterTakslyTasksKey = getLastIncomingBubbleKey();
-                  let afterCookieKey = '';
-                  let afterCreateKey = '';
-
-                  const findFreshTakslyCookie = () => findTelegramButtonAfterKey(
-                    txt => {
-                      if (/create\s*twitter|create\s*inst|2fa/i.test(txt)) return false;
-                      const hasPrice = /\$\s*\d+\.\d+/i.test(txt);
-                      const hasCookieEmoji = txt.includes('\uD83C\uDF6A') || /cookie/i.test(txt);
-                      return hasCookieEmoji && hasPrice;
-                    },
-                    afterTakslyTasksKey,
-                    1
-                  ) || findTelegramButtonAfterKey(
-                    txt => {
-                      if (/create\s*twitter|create\s*inst|2fa|facebook|twitter|instagram|tiktok/i.test(txt)) return false;
-                      return txt.includes('\uD83C\uDF6A');
-                    },
-                    afterTakslyTasksKey,
-                    1
-                  );
-
-                  const findFreshTakslyCreateTwitter = () => findTelegramButtonAfterKey(
-                    txt => /create\s*twitter\s*\(?\s*2fa\s*\)?/i.test(txt) || (/create\s*twitter/i.test(txt) && /2fa/i.test(txt)),
-                    afterCookieKey || afterTakslyTasksKey,
-                    1
-                  );
-
-                  const findFreshTakslyStart = () => findTelegramButtonAfterKey(
-                    txt => {
-                      if (!txt || txt.startsWith('/') || /\/start/i.test(txt)) return false;
-                      return txt === 'Start' || /^Start$/i.test(txt) || /^(?!\/)\S*\s*Start$/i.test(txt);
-                    },
-                    afterCreateKey || afterCookieKey || afterTakslyTasksKey,
-                    1
-                  );
-
-                  const hasFreshTakslyMenu = () =>
-                    isActiveChatMatchingX(takslyTerms) &&
-                    (!!findFreshTakslyCookie() || !!findFreshTakslyCreateTwitter() || !!findFreshTakslyStart());
-
-                  // Always start Taksly fresh from Tasks (clicking Cancel / Return to main menu inline like Auto)
-                  if (findTasksButton() || findReturnToMainMenuButton() || findCancelButton() || !hasFreshTakslyMenu()) {
-                    afterTakslyTasksKey = getLastIncomingBubbleKey();
-                    const stepTasksOk = await executeXStepWithVerify(
+                  const keyBeforeTakslyTasks = getLastIncomingBubbleKey();
+                  if (findTasksButton() || findReturnToMainMenuButton() || findCancelButton() ||
+                      (!findTakslyCookieCategoryButton() && !findTakslyCreateTwitter2faButton())) {
+                    const step1Ok = await executeXStepWithVerify(
                       'Tasks / Cancel (Taksly)',
-                      () => isActiveChatMatchingX(takslyTerms) ? findTaskOrHandleCancelX() : null,
-                      () => hasFreshTakslyMenu(),
-                      true,
-                      myToken,
-                      () => { afterTakslyTasksKey = getLastIncomingBubbleKey(); }
+                      () => isActiveChatMatching(takslyTerms) ? findTaskOrHandleCancel() : null,
+                      () => {
+                        if (!isActiveChatMatching(takslyTerms)) return false;
+                        const fresh = getIncomingBubblesAfterKey(keyBeforeTakslyTasks);
+                        return fresh.some(b => {
+                          const btns = [...b.querySelectorAll('button, div[role="button"], .reply-markup-button')].filter(isRealTelegramButton);
+                          return btns.some(el => {
+                            const txt = getButtonTextWithEmoji(el);
+                            if (/create\s*inst|facebook|instagram|tiktok/i.test(txt)) return false;
+                            return txt.includes('\uD83C\uDF6A') || /cookie/i.test(txt) || /create\s*twitter/i.test(txt);
+                          });
+                        });
+                      },
+                      false,
+                      myToken
                     );
-                    if (!stepTasksOk || !isXAutoActive(myToken)) {
-                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    if (!step1Ok || !isXAutoActive(myToken)) {
+                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                       return;
                     }
                   }
 
-                  if (findFreshTakslyCookie() && !findFreshTakslyCreateTwitter() && !findFreshTakslyStart()) {
-                    afterCookieKey = getLastIncomingBubbleKey();
-                    const stepCookieOk = await executeXStepWithVerify(
+                  if (findTakslyCookieCategoryButton() && !findTakslyCreateTwitter2faButton() && !findFinalStartButton()) {
+                    const step2Ok = await executeXStepWithVerify(
                       'Cookie ($0.0...) (Taksly)',
-                      () => isActiveChatMatchingX(takslyTerms) ? findFreshTakslyCookie() : null,
-                      () => isActiveChatMatchingX(takslyTerms) && (!!findFreshTakslyCreateTwitter() || !!findFreshTakslyStart()),
-                      true,
-                      myToken,
-                      () => { afterCookieKey = getLastIncomingBubbleKey(); }
+                      () => isActiveChatMatching(takslyTerms) ? findTakslyCookieCategoryButton() : null,
+                      () => isActiveChatMatching(takslyTerms) && (!!findTakslyCreateTwitter2faButton() || !!findFinalStartButton()),
+                      false,
+                      myToken
                     );
-                    if (!stepCookieOk || !isXAutoActive(myToken)) {
-                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    if (!step2Ok || !isXAutoActive(myToken)) {
+                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                       return;
                     }
                   }
 
-                  if (findFreshTakslyCreateTwitter() && !findFreshTakslyStart()) {
-                    afterCreateKey = getLastIncomingBubbleKey();
-                    const stepCreateOk = await executeXStepWithVerify(
+                  if (findTakslyCreateTwitter2faButton() && !findFinalStartButton()) {
+                    const step3Ok = await executeXStepWithVerify(
                       'Create Twitter(2FA)',
-                      () => isActiveChatMatchingX(takslyTerms) ? findFreshTakslyCreateTwitter() : null,
-                      () => isActiveChatMatchingX(takslyTerms) && !!findFreshTakslyStart(),
-                      true,
-                      myToken,
-                      () => { afterCreateKey = getLastIncomingBubbleKey(); }
+                      () => isActiveChatMatching(takslyTerms) ? findTakslyCreateTwitter2faButton() : null,
+                      () => isActiveChatMatching(takslyTerms) && !!findFinalStartButton(),
+                      false,
+                      myToken
                     );
-                    if (!stepCreateOk || !isXAutoActive(myToken)) {
-                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    if (!step3Ok || !isXAutoActive(myToken)) {
+                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                       return;
                     }
                   }
 
-                  // Snapshot BEFORE clicking Start so we NEVER reuse an old email
+                  const allEmailsBefore = getAllEmailsOnScreen();
+                  const lastEmailBefore = allEmailsBefore.length > 0 ? allEmailsBefore[allEmailsBefore.length - 1] : '';
                   const lastIncomingKeyBeforeStart = getLastIncomingBubbleKey();
 
-                  const stepStartOk = await executeXStepWithVerify(
-                    'Final Start (Taksly X)',
-                    () => isActiveChatMatchingX(takslyTerms) ? findFreshTakslyStart() : null,
+                  const step4Ok = await executeXStepWithVerify(
+                    'Final Start button (Taksly X)',
+                    () => isActiveChatMatching(takslyTerms) ? findFinalStartButton() : null,
                     () => {
-                      if (!isActiveChatMatchingX(takslyTerms)) return false;
+                      if (!isActiveChatMatching(takslyTerms)) return false;
                       const freshBubbles = getIncomingBubblesAfterKey(lastIncomingKeyBeforeStart);
-                      for (const b of freshBubbles) {
-                        if (parseEmailFromText(b.innerText || b.textContent || '')) return true;
-                      }
-                      return false;
+                      if (freshBubbles.some(b => !!parseEmailFromText(b.innerText || b.textContent || ''))) return true;
+                      const cur = getAllEmailsOnScreen();
+                      const latest = cur.length > 0 ? cur[cur.length - 1] : '';
+                      return !!(latest && latest !== lastEmailBefore);
                     },
                     true,
                     myToken
                   );
-                  if (!stepStartOk || !isXAutoActive(myToken)) {
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                  if (!step4Ok || !isXAutoActive(myToken)) {
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
                   logTg('xAuto: Waiting for fresh Email after Start...', 'INFO');
-                  for (let i = 0; i < 60; i++) {
+                  for (let i = 0; i < 45; i++) {
                     if (!isXAutoActive(myToken)) return;
                     let latestEmail = '';
                     const freshBubbles = getIncomingBubblesAfterKey(lastIncomingKeyBeforeStart);
@@ -2052,6 +1809,11 @@ object TelegramAutomationScript {
                         latestEmail = e;
                         break;
                       }
+                    }
+                    if (!latestEmail) {
+                      const curEmails = getAllEmailsOnScreen();
+                      const candidate = curEmails.length > 0 ? curEmails[curEmails.length - 1] : '';
+                      if (candidate && candidate !== lastEmailBefore) latestEmail = candidate;
                     }
                     if (latestEmail) {
                       const st = readBridgeState();
@@ -2067,7 +1829,7 @@ object TelegramAutomationScript {
                       }
                       return;
                     }
-                    await sleep(150);
+                    await sleep(350);
                   }
                 }
 
@@ -2158,12 +1920,12 @@ object TelegramAutomationScript {
                   if (scanAndSubmitXOtpIfPresent()) return;
                   const takslyTerms = ['taksly', 'taskl1'];
                   logTg(isExtra2fa ? 'xAuto: Switching to Taksly for extra 2FA OTP...' : 'xAuto: Switching to Taksly for X signup OTP...', 'INFO');
-                  const switched = await switchToBotChatX('Taskl1_bot', takslyTerms, myToken, 'Taksly');
-                  if (!switched || !(await waitForBotChatReadyX(takslyTerms, myToken))) {
+                  const switched = await switchToBotChat('Taskl1_bot', takslyTerms, myToken, 'Taksly');
+                  if (!switched || !(await waitForBotChatReady(takslyTerms, myToken))) {
                     setTimeout(() => {
                       window.__tgLastXPhase = '';
                       window.__tgLastXRetryNonce = -1;
-                    }, 1000);
+                    }, 1500);
                     return;
                   }
 
@@ -2219,13 +1981,13 @@ object TelegramAutomationScript {
                   let outReqCountBeforeClick = countOutgoingExtra2faReqs();
 
                   let codeBtn = null;
-                  for (let i = 0; i < 45; i++) {
+                  for (let i = 0; i < 30; i++) {
                     if (!isXAutoActive(myToken)) return;
                     if (scanAndSubmitXOtpIfPresent()) return;
                     codeBtn = isExtra2fa ? findGetExtra2faCodeButton() : findSignupGetCodeButton();
                     if (codeBtn && codeBtn.getClientRects().length > 0) break;
-                    ensureReplyKeyboardVisibleIfCollapsed();
-                    await sleep(250);
+                    if (i % 3 === 1) ensureReplyKeyboardVisibleIfCollapsed();
+                    await sleep(600);
                   }
 
                   let clickedAt = Date.now();
@@ -2236,8 +1998,6 @@ object TelegramAutomationScript {
                       if (!isXAutoActive(myToken)) return;
                       if (scanAndSubmitXOtpIfPresent()) return;
                       codeBtn = findGetExtra2faCodeButton() || codeBtn;
-                    } else {
-                      await sleep(180);
                     }
                     const latestBeforeClick = getAllActiveIncomingOtpCodesX();
                     latestBeforeClick.forEach(c => blockedOldCodes.add(c));
@@ -2248,9 +2008,11 @@ object TelegramAutomationScript {
                     snapshotBeforeClick = getChatSnapshotCount();
                     codeCountBeforeClick = latestBeforeClick.length;
                     outReqCountBeforeClick = countOutgoingExtra2faReqs();
+                    codeBtn.scrollIntoView({ block: 'center' });
+                    await sleep(250);
                     clickedAt = Date.now();
                     logTg(isExtra2fa ? 'xAuto: Clicking Get extra 2FA code from email...' : 'xAuto: Clicking Get code...', 'SUCCESS');
-                    tapTelegramButton(codeBtn, false);
+                    codeBtn.click();
                     await waitForMessageDelivery(6000, myToken);
                   } else {
                     logTg(isExtra2fa ? 'Get extra 2FA code button not found; listening...' : 'Get code button not found; listening...', 'WARN');
@@ -2361,9 +2123,11 @@ object TelegramAutomationScript {
                         snapshotBeforeClick = getChatSnapshotCount();
                         codeCountBeforeClick = latestBeforeRetry.length;
                         outReqCountBeforeClick = countOutgoingExtra2faReqs();
+                        retryBtn.scrollIntoView({ block: 'center' });
+                        await sleep(250);
                         clickedAt = Date.now();
                         logTg('xAuto: Re-clicking Get extra 2FA code from email (retry ' + sameCodeRetries + ')...', 'SUCCESS');
-                        tapTelegramButton(retryBtn, false);
+                        retryBtn.click();
                         await waitForMessageDelivery(6000, myToken);
                         attempt = -1;
                         continue;
@@ -2382,9 +2146,9 @@ object TelegramAutomationScript {
                 async function runXMasterMineCompletionFlow(key2fa, cookies, myToken) {
                   const mmxTerms = ['master mine income x', 'master mine'];
                   logTg('xAuto: Returning to @Master_MIne_Income_1BOT for 2FA Set & cookies...', 'INFO');
-                  const switched = await switchToBotChatX('Master_MIne_Income_1BOT', mmxTerms, myToken, 'Master Mine Income X');
-                  if (!switched || !(await waitForBotChatReadyX(mmxTerms, myToken))) {
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                  const switched = await switchToBotChat('Master_MIne_Income_1BOT', mmxTerms, myToken, 'Master Mine Income X');
+                  if (!switched || !(await waitForBotChatReady(mmxTerms, myToken))) {
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
@@ -2400,17 +2164,17 @@ object TelegramAutomationScript {
                     const lastKeyBefore2faSet = getLastIncomingBubbleKey();
                     const step2faSetOk = await executeXStepWithVerify(
                       'Set 2FA button',
-                      () => isActiveChatMatchingX(mmxTerms) ? findMmx2faSetButton() : null,
+                      () => isActiveChatMatching(mmxTerms) ? findMmx2faSetButton() : null,
                       () => {
-                        if (!isActiveChatMatchingX(mmxTerms)) return false;
+                        if (!isActiveChatMatching(mmxTerms)) return false;
                         const fresh = getIncomingBubblesAfterKey(lastKeyBefore2faSet);
                         return fresh.some(b => /provide.*2fa|enter.*2fa|send.*2fa|paste.*2fa|2fa\s*key|2fa\s*secret|secret\s*key/i.test(b.innerText || b.textContent || ''));
                       },
-                      true,
+                      false,
                       myToken
                     );
                     if (!step2faSetOk || !isXAutoActive(myToken)) {
-                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                      setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                       return;
                     }
                   }
@@ -2421,38 +2185,35 @@ object TelegramAutomationScript {
                   const keySent = await sendTextRobustF2(key2fa, myToken);
                   if (!keySent || !isXAutoActive(myToken)) {
                     logTg('xAuto MMX: Failed sending 2FA key.', 'ERROR');
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
                   // Wait for bot reply asking to paste Twitter account cookies
                   let readyForCookies = false;
-                  for (let w = 0; w < 160; w++) {
+                  for (let w = 0; w < 150; w++) {
                     if (!isXAutoActive(myToken)) return;
-                    if (!isActiveChatMatchingX(mmxTerms)) {
-                      await switchToBotChatX('Master_MIne_Income_1BOT', mmxTerms, myToken, 'Master Mine Income X');
-                    }
                     const fresh = getIncomingBubblesAfterKey(lastKeyBeforeSendingKey);
                     if (fresh.some(b => /paste.*cookies|send.*cookies|enter.*cookies|provide.*cookies|twitter.*cookies|account\s*cookies|\bcookies\b/i.test(b.innerText || b.textContent || ''))) {
                       readyForCookies = true;
                       break;
                     }
-                    await sleep(150);
+                    await sleep(250);
                   }
                   if (!readyForCookies || !isXAutoActive(myToken)) {
                     logTg('xAuto MMX: Timed out waiting for cookie prompt.', 'ERROR');
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
                   // Step 3: Send X cookies
-                  await sleep(100);
+                  await sleep(450);
                   const lastKeyBeforeCookies = getLastIncomingBubbleKey();
                   logTg('xAuto MMX: Sending X cookies...', 'INFO');
                   const cookiesSent = await sendTextRobustF2(cookies, myToken);
                   if (!cookiesSent || !isXAutoActive(myToken)) {
                     logTg('xAuto MMX: Failed sending cookies.', 'ERROR');
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
@@ -2460,20 +2221,17 @@ object TelegramAutomationScript {
                   let doneBtn = null;
                   for (let i = 0; i < 180; i++) {
                     if (!isXAutoActive(myToken)) return;
-                    if (!isActiveChatMatchingX(mmxTerms)) {
-                      await switchToBotChatX('Master_MIne_Income_1BOT', mmxTerms, myToken, 'Master Mine Income X');
-                    }
                     doneBtn = findTelegramButtonAfterKey(
                       txt => /account\s*creation\s*done/i.test(txt),
                       lastKeyBeforeCookies,
                       2
                     ) || findAccountCreationDoneButton();
                     if (doneBtn) break;
-                    await sleep(150);
+                    await sleep(250);
                   }
                   if (!doneBtn || !isXAutoActive(myToken)) {
                     logTg('xAuto MMX: Account Creation Done button not found.', 'ERROR');
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
@@ -2487,13 +2245,13 @@ object TelegramAutomationScript {
                   const initialOutCount = countOutgoingBubblesInActiveChat();
 
                   logTg('xAuto MMX: Clicking Account Creation Done...', 'SUCCESS');
-                  tapTelegramButton(doneBtn, false);
+                  dispatchFullTap(doneBtn);
 
                   let doneConfirmed = false;
                   let retriedDone = false;
                   for (let w = 0; w < 240; w++) {
                     if (!isXAutoActive(myToken)) return;
-                    await sleep(200);
+                    await sleep(500);
 
                     const freshAfterDone = getIncomingBubblesAfterKey(lastKeyBeforeDone);
                     const hasNewConfirmation = freshAfterDone.some(b => {
@@ -2511,7 +2269,7 @@ object TelegramAutomationScript {
                       logTg('xAuto MMX: Account Creation Done confirmed! Clearing state & restarting from Tasks...', 'SUCCESS');
                       break;
                     }
-                    if (!retriedDone && w === 25 && countOutgoingBubblesInActiveChat() === initialOutCount) {
+                    if (!retriedDone && w === 16 && countOutgoingBubblesInActiveChat() === initialOutCount) {
                       const retryBtn = findTelegramButtonAfterKey(
                         txt => /account\s*creation\s*done/i.test(txt),
                         lastKeyBeforeCookies,
@@ -2519,14 +2277,14 @@ object TelegramAutomationScript {
                       ) || findAccountCreationDoneButton();
                       if (retryBtn) {
                         retriedDone = true;
-                        tapTelegramButton(retryBtn, true);
+                        dispatchFullTap(retryBtn);
                       }
                     }
                   }
 
                   if (!doneConfirmed) {
                     logTg('xAuto MMX: Timed out waiting for Account Creation Done reply.', 'WARN');
-                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1000);
+                    setTimeout(() => { window.__tgLastXPhase = ''; }, 1500);
                     return;
                   }
 
@@ -2540,11 +2298,12 @@ object TelegramAutomationScript {
                   lastPhaseHandled = '';
                   lastHashHandled = '';
                   lastKbToggleAt = 0;
+                  await sleep(650);
                   setTimeout(() => {
                     if (isXAutoActive() && typeof window.__tgCheckAndDispatch === 'function') {
                       window.__tgCheckAndDispatch();
                     }
-                  }, 350);
+                  }, 250);
                 }
 
                 let lastPhaseHandled = '';
