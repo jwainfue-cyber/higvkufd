@@ -566,7 +566,9 @@ class WebViewStore(private val appContext: Context) {
             if (!isBridgeCycleActive(cycleId)) return false
             val cleanSecret = TotpGenerator.extractSecretFromOtpAuthUri(rawKey)
                 .ifBlank {
-                    if (rawKey.any { it.isLowerCase() }) "" else TotpGenerator.normalizeSecret(rawKey)
+                    val hasLower = rawKey.any { it.isLowerCase() }
+                    val hasBase32Digit = rawKey.any { it in '2'..'7' }
+                    if (hasLower && !hasBase32Digit) "" else TotpGenerator.normalizeSecret(rawKey)
                 }
             if (cleanSecret.length < 16) return false
             val formatted = TotpGenerator.formatForMasterMine(cleanSecret)

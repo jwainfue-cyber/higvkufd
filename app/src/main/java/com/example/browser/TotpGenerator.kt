@@ -31,6 +31,14 @@ object TotpGenerator {
         }
     }
 
+    private fun isLikelyBase32Secret(candidate: String): Boolean {
+        val letters = candidate.filter { it.isLetter() }
+        if (letters.isEmpty()) return false
+        val allUppercase = letters.all { it.isUpperCase() }
+        val hasBase32Digit = candidate.any { it in '2'..'7' }
+        return allUppercase || hasBase32Digit
+    }
+
     fun extractSecretFromOtpAuthUri(text: String): String {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return ""
@@ -39,14 +47,18 @@ object TotpGenerator {
             val cleaned = normalizeSecret(uriMatch.groupValues[1])
             if (cleaned.length >= 16) return cleaned
         }
-        val groupedMatch = Regex("\\b([A-Z2-7]{4}(?:[\\s-]+[A-Z2-7]{4}){3,7})\\b").find(trimmed)
-        if (groupedMatch != null) {
-            val cleaned = normalizeSecret(groupedMatch.groupValues[1])
+        val groupedMatches = Regex("\\b([A-Za-z2-7]{4}(?:[\\s-]+[A-Za-z2-7]{4}){3,7})\\b").findAll(trimmed)
+        for (match in groupedMatches) {
+            val raw = match.groupValues[1]
+            if (!isLikelyBase32Secret(raw)) continue
+            val cleaned = normalizeSecret(raw)
             if (cleaned.length >= 16) return cleaned
         }
-        val rawMatch = Regex("\\b([A-Z2-7]{16,64})\\b").find(trimmed)
-        if (rawMatch != null) {
-            val cleaned = normalizeSecret(rawMatch.groupValues[1])
+        val rawMatches = Regex("\\b([A-Za-z2-7]{16,64})\\b").findAll(trimmed)
+        for (match in rawMatches) {
+            val raw = match.groupValues[1]
+            if (!isLikelyBase32Secret(raw)) continue
+            val cleaned = normalizeSecret(raw)
             if (cleaned.length >= 16) return cleaned
         }
         return ""
