@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -212,7 +213,7 @@ fun XInfoDialog(
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "Accounts created via xAuto will appear here with username, mail, password, and cookies. They will never be removed unless you delete them manually.",
+                                text = "Accounts created via xAuto will appear here with username, mail, password, 2FA key, and cookies. They will never be removed unless you delete them manually.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -404,6 +405,15 @@ private fun XAccountCard(
                 maxLines = 1,
                 testTag = "xinfo_copy_password_${account.id}",
                 onCopy = { onCopyField("Password", account.password) }
+            )
+            XFieldRow(
+                label = "2FA Key",
+                value = account.twoFaKey,
+                icon = Icons.Rounded.Security,
+                isMonospace = true,
+                maxLines = 1,
+                testTag = "xinfo_copy_2fa_${account.id}",
+                onCopy = { onCopyField("2FA Key", account.twoFaKey) }
             )
             XFieldRow(
                 label = "Cookies",

@@ -194,14 +194,16 @@ class BrowserRepository(
         username: String,
         email: String,
         password: String,
+        twoFaKey: String,
         cookies: String
     ) {
         val dao = xAccountDao ?: return
         val cleanUser = username.trim().removePrefix("@")
         val cleanEmail = email.trim()
         val cleanPass = password.trim()
+        val cleanTwoFa = twoFaKey.trim()
         val cleanCookies = cookies.trim()
-        if (cleanUser.isBlank() && cleanEmail.isBlank() && cleanCookies.isBlank()) return
+        if (cleanUser.isBlank() && cleanEmail.isBlank() && cleanTwoFa.isBlank() && cleanCookies.isBlank()) return
 
         val existing = if (cleanUser.isNotBlank() && cleanEmail.isNotBlank()) {
             dao.findByUsernameAndEmail(cleanUser, cleanEmail)
@@ -212,6 +214,7 @@ class BrowserRepository(
             dao.updateXAccount(
                 existing.copy(
                     password = cleanPass.ifBlank { existing.password },
+                    twoFaKey = cleanTwoFa.ifBlank { existing.twoFaKey },
                     cookies = cleanCookies.ifBlank { existing.cookies }
                 )
             )
@@ -221,6 +224,7 @@ class BrowserRepository(
                     username = cleanUser,
                     email = cleanEmail,
                     password = cleanPass,
+                    twoFaKey = cleanTwoFa,
                     cookies = cleanCookies
                 )
             )

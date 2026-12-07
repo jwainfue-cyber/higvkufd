@@ -124,6 +124,7 @@ data class XAccountEntity(
     val username: String,
     val email: String,
     val password: String,
+    val twoFaKey: String = "",
     val cookies: String,
     val createdAt: Long = System.currentTimeMillis()
 )

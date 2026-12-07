@@ -185,6 +185,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private var lastHandledXSignupOtpKey = ""
     private var lastHandledX2faOtpKey = ""
     private var lastResetXCycleId = -1L
+    private var lastSavedX2faCycleKey = ""
     private val routingMutex = Mutex()
     private val geoSyncJobs = ConcurrentHashMap<String, Job>()
     private val routingJobsByBrowser = ConcurrentHashMap<String, Job>()
@@ -231,6 +232,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             }
                         }
                         else -> Unit
+                    }
+                    if (st.x2faKey.isNotBlank() && (st.xUsername.isNotBlank() || st.xEmail.isNotBlank())) {
+                        val twoFaSaveKey = "${st.xCycleId}:${st.x2faKey}"
+                        if (twoFaSaveKey != lastSavedX2faCycleKey) {
+                            lastSavedX2faCycleKey = twoFaSaveKey
+                            val formatted2fa = TotpGenerator.formatForMasterMine(st.x2faKey).ifBlank { st.x2faKey }
+                            val bId = currentBrowser()?.id.orEmpty()
+                            viewModelScope.launch(Dispatchers.IO) {
+                                val existingCookies = st.xCookies.ifBlank {
+                                    if (bId.isNotBlank()) webViewStore.readXCookies(bId) else ""
+                                }
+                                if (existingCookies.contains("auth_token=") || st.xCookies.isNotBlank()) {
+                                    repository.upsertXAccount(
+                                        username = st.xUsername,
+                                        email = st.xEmail,
+                                        password = st.xPassword,
+                                        twoFaKey = formatted2fa,
+                                        cookies = existingCookies
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1199,10 +1222,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ) {
                 val capturedCookies = webViewStore.readXCookies(browserId)
                 if (capturedCookies.contains("auth_token=")) {
+                    val formatted2fa = xSnap.x2faKey.trim()
+                        .takeIf { it.isNotBlank() }
+                        ?.let { TotpGenerator.formatForMasterMine(it).ifBlank { it } }
+                        .orEmpty()
                     repository.upsertXAccount(
                         username = xSnap.xUsername,
                         email = xSnap.xEmail,
                         password = xSnap.xPassword,
+                        twoFaKey = formatted2fa,
                         cookies = capturedCookies
                     )
                 }
@@ -1604,7 +1632,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     cookies = webViewStore.readXCookies(browser.id)
                 }
                 val curSnapshot = TelegramAutomationBus.snapshot()
-                if (cookies.isNotBlank() &&
+                val rawKey = curSnapshot.x2faKey
+                val formattedKey = if (rawKey.isNotBlank()) {
+                    TotpGenerator.formatForMasterMine(rawKey).ifBlank { rawKey }
+                } else {
+                    ""
+                }
+                if ((cookies.isNotBlank() || formattedKey.isNotBlank()) &&
                     (curSnapshot.xUsername.isNotBlank() || curSnapshot.xEmail.isNotBlank())
                 ) {
                     kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -1612,15 +1646,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             username = curSnapshot.xUsername,
                             email = curSnapshot.xEmail,
                             password = curSnapshot.xPassword,
+                            twoFaKey = formattedKey,
                             cookies = cookies
                         )
                     }
-                }
-                val rawKey = curSnapshot.x2faKey
-                val formattedKey = if (rawKey.isNotBlank()) {
-                    TotpGenerator.formatForMasterMine(rawKey).ifBlank { rawKey }
-                } else {
-                    ""
                 }
                 if (formattedKey.isBlank() || cookies.isBlank()) {
                     _events.tryEmit(
@@ -2866,6 +2895,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             appendLine("Username: ${account.username}")
             appendLine("Mail: ${account.email}")
             appendLine("Password: ${account.password}")
+            appendLine("2FA Key: ${account.twoFaKey}")
             append("Cookies: ${account.cookies}")
         }
         copyToClipboard("X Account Info", formatted)
@@ -2885,6 +2915,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 appendLine("Username: ${acc.username}")
                 appendLine("Mail: ${acc.email}")
                 appendLine("Password: ${acc.password}")
+                appendLine("2FA Key: ${acc.twoFaKey}")
                 append("Cookies: ${acc.cookies}")
             }
         }.joinToString("\n\n")
